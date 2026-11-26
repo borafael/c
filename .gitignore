@@ -161,3 +161,10 @@ libs/math/tests/check_matrix
 apps/outpost/outpost
 apps/kmeans/kmeans
 apps/ricochet/ricochet
+libs/net/tests/check_net_buf
+libs/net/tests/check_net_socket
+libs/net/tests/check_net_discovery
+libs/net/tests/check_net_peer
+libs/net/tests/.dirstamp
+libs/net/tools/netprobe
+libs/net/tools/.dirstamp

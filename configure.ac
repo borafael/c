@@ -166,11 +166,19 @@ if test "x$build_term" = "xyes"; then
 fi
 AM_CONDITIONAL([BUILD_TTYCAM], [test "x$build_ttycam" = "xyes"])
 
+# libs/net links Winsock on Windows; POSIX hosts need nothing extra.
+case $host_os in
+    mingw*|cygwin*|msys*) NET_LIBS="-lws2_32" ;;
+    *)                    NET_LIBS="" ;;
+esac
+AC_SUBST([NET_LIBS])
+
 # Tell Autoconf which Makefiles to generate
 AC_CONFIG_FILES([
     Makefile
     libs/math/Makefile
     libs/thread/Makefile
+    libs/net/Makefile
     libs/physics/Makefile
     libs/scene/Makefile
     libs/raytrace/Makefile
