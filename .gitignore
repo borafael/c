@@ -168,3 +168,7 @@ libs/net/tests/check_net_peer
 libs/net/tests/.dirstamp
 libs/net/tools/netprobe
 libs/net/tools/.dirstamp
+libs/sysinfo/tests/check_sysinfo
+libs/sysinfo/tests/.dirstamp
+libs/sysinfo/tools/sysinfo
+libs/sysinfo/tools/.dirstamp

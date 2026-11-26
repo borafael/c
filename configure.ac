@@ -173,12 +173,21 @@ case $host_os in
 esac
 AC_SUBST([NET_LIBS])
 
+# libs/sysinfo reads GPUs, power and the machine ID through IOKit on
+# macOS; Linux and Windows need nothing extra (DXGI is loaded at run time).
+case $host_os in
+    darwin*) SYSINFO_LIBS="-framework IOKit -framework CoreFoundation" ;;
+    *)       SYSINFO_LIBS="" ;;
+esac
+AC_SUBST([SYSINFO_LIBS])
+
 # Tell Autoconf which Makefiles to generate
 AC_CONFIG_FILES([
     Makefile
     libs/math/Makefile
     libs/thread/Makefile
     libs/net/Makefile
+    libs/sysinfo/Makefile
     libs/physics/Makefile
     libs/scene/Makefile
     libs/raytrace/Makefile
