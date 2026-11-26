@@ -47,6 +47,8 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "layout(rgba32f, binding = 3) uniform writeonly image2D       gNormal;\n"
 "\n"
 "uniform int   u_have_gbuf;\n"
+"uniform int   u_row_begin;\n"   /* band [u_row_begin, u_row_end) */
+"uniform int   u_row_end;\n"
 "uniform vec3  u_cam_origin;\n"
 "uniform vec3  u_cam_forward;\n"
 "uniform vec3  u_cam_right;\n"
@@ -1336,9 +1338,9 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "const float RT_GBUF_MIRROR_THRESHOLD = 0.5;\n"
 "\n"
 "void main() {\n"
-"    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);\n"
+"    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, u_row_begin);\n"
 "    ivec2 size  = imageSize(outputImage);\n"
-"    if (pixel.x >= size.x || pixel.y >= size.y) return;\n"
+"    if (pixel.x >= size.x || pixel.y >= size.y || pixel.y >= u_row_end) return;\n"
 "\n"
 "    float half_w = float(size.x) * 0.5;\n"
 "    float half_h = float(size.y) * 0.5;\n"
@@ -1486,6 +1488,9 @@ typedef struct {
 typedef struct {
     GLuint program;
     GLuint output_tex;
+    /* Readback scratch for bands (see read_texture_rows). */
+    void  *scratch;
+    size_t scratch_size;
     int tex_w, tex_h;
 
     /* G-buffer textures, lazily allocated to match output_tex. NULL when
@@ -1527,6 +1532,7 @@ typedef struct {
     GLint u_heightfield_count, u_light_count, u_mesh_count, u_material_count;
     GLint u_sprite_atlas, u_tex_atlas;
     GLint u_have_gbuf;
+    GLint u_row_begin, u_row_end;
     GLint u_sbvh_count, u_sbvh_node_base, u_sbvh_ref_base;
 
     /* Per-frame top-level BVH over analytic primitives, built on the CPU
@@ -1617,6 +1623,8 @@ static void cache_uniform_locs(opengl_backend_data *d) {
     d->u_sprite_atlas       = glGetUniformLocation(d->program, "u_sprite_atlas");
     d->u_tex_atlas          = glGetUniformLocation(d->program, "u_tex_atlas");
     d->u_have_gbuf          = glGetUniformLocation(d->program, "u_have_gbuf");
+    d->u_row_begin          = glGetUniformLocation(d->program, "u_row_begin");
+    d->u_row_end            = glGetUniformLocation(d->program, "u_row_end");
     d->u_sbvh_count         = glGetUniformLocation(d->program, "u_sbvh_count");
     d->u_sbvh_node_base     = glGetUniformLocation(d->program, "u_sbvh_node_base");
     d->u_sbvh_ref_base      = glGetUniformLocation(d->program, "u_sbvh_ref_base");
@@ -2242,26 +2250,63 @@ static void opengl_destroy(rt_renderer *r) {
         }
         rt_scene_accel_dispose(&d->accel);
         rt_scene_bvh_free(&d->sbvh);
+        free(d->scratch);
         free(d);
     }
     free(r);
 }
 
-static void opengl_render(rt_renderer *r,
-                          const scene *scene_in,
-                          const scene_camera *camera,
-                          const rt_viewport *viewport,
-                          uint32_t *pixels,
-                          rt_gbuffer *gbuf) {
+/* Read a whole texture back, or only rows [y0, y1) of it. glGetTexImage
+ * has no sub-rectangle form before GL 4.5, so a band goes through a
+ * scratch buffer. dst is the full-frame buffer; texel_size is bytes per
+ * texel as returned; dst_texel_size is bytes per pixel in dst (they
+ * differ only for normals, rgba32f on the GPU and xyz floats on the host). */
+static void read_texture_rows(opengl_backend_data *d, GLuint tex, GLenum format,
+                              GLenum type, size_t texel_size, int w, int h,
+                              int y0, int y1, void *dst, size_t dst_texel_size) {
+    glBindTexture(GL_TEXTURE_2D, tex);
+    int full = y0 == 0 && y1 == h;
+    if (full && texel_size == dst_texel_size) {
+        glGetTexImage(GL_TEXTURE_2D, 0, format, type, dst);
+        return;
+    }
+    size_t need = (size_t)w * (size_t)h * texel_size;
+    if (d->scratch_size < need) {
+        void *grown = realloc(d->scratch, need);
+        if (!grown) return;
+        d->scratch = grown;
+        d->scratch_size = need;
+    }
+    glGetTexImage(GL_TEXTURE_2D, 0, format, type, d->scratch);
+    const uint8_t *src = d->scratch;
+    uint8_t *out = dst;
+    if (texel_size == dst_texel_size) {
+        size_t row = (size_t)w * texel_size;
+        memcpy(out + (size_t)y0 * row, src + (size_t)y0 * row, (size_t)(y1 - y0) * row);
+    } else {
+        for (size_t i = (size_t)y0 * (size_t)w; i < (size_t)y1 * (size_t)w; i++)
+            memcpy(out + i * dst_texel_size, src + i * texel_size, dst_texel_size);
+    }
+}
+
+static void opengl_render_band(rt_renderer *r,
+                               const scene *scene_in,
+                               const scene_camera *camera,
+                               const rt_viewport *viewport,
+                               uint32_t *pixels,
+                               rt_gbuffer *gbuf,
+                               int y0, int y1, unsigned flags) {
     opengl_backend_data *d = r->backend_data;
     int w = viewport->width;
     int h = viewport->height;
 
     /* Skinning rewrites mesh vertex buffers and BVHs; rest of the path
-     * treats the scene as read-only (matches the CPU contract). */
+     * treats the scene as read-only (matches the CPU contract). With
+     * RT_RENDER_PREPARED the caller already skinned this frame. */
     scene *scn = (scene *)(uintptr_t)scene_in;
     const mat4 *mesh_world_inv = NULL;
-    if (rt_scene_accel_resolve(&d->accel, scn) && scn->mesh_count > 0) {
+    int skin = !(flags & RT_RENDER_PREPARED);
+    if (rt_scene_accel_resolve_ex(&d->accel, scn, skin) && scn->mesh_count > 0) {
         mesh_world_inv = d->accel.mesh_world_inv;
     }
 
@@ -2340,44 +2385,41 @@ static void opengl_render(rt_renderer *r,
     glUniform1i(d->u_sbvh_count,        sbvh_count);
     glUniform1i(d->u_sbvh_node_base,    sbvh_count ? sbvh_node_base : 0);
     glUniform1i(d->u_sbvh_ref_base,     sbvh_count ? sbvh_ref_base : 0);
+    glUniform1i(d->u_row_begin,         y0);
+    glUniform1i(d->u_row_end,           y1);
 
-    glDispatchCompute((GLuint)((w + 15) / 16), (GLuint)((h + 15) / 16), 1);
+    glDispatchCompute((GLuint)((w + 15) / 16), (GLuint)((y1 - y0 + 15) / 16), 1);
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
                     GL_TEXTURE_UPDATE_BARRIER_BIT);
 
-    glBindTexture(GL_TEXTURE_2D, d->output_tex);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+    read_texture_rows(d, d->output_tex, GL_BGRA, GL_UNSIGNED_BYTE, 4, w, h,
+                      y0, y1, pixels, 4);
 
     if (gbuf) {
         /* Read each G-buffer channel back to the host arrays the caller
          * passed in. The normal texture is rgba32f because rgb32f isn't
-         * a legal image-binding format; we round-trip through a temp
-         * buffer and strip the unused .w. */
-        if (gbuf->object_id) {
-            glBindTexture(GL_TEXTURE_2D, d->g_id_tex);
-            glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_UNSIGNED_INT,
-                          gbuf->object_id);
-        }
-        if (gbuf->depth) {
-            glBindTexture(GL_TEXTURE_2D, d->g_depth_tex);
-            glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, gbuf->depth);
-        }
-        if (gbuf->normal) {
-            int n = w * h;
-            float *tmp = malloc((size_t)n * 4 * sizeof(float));
-            if (tmp) {
-                glBindTexture(GL_TEXTURE_2D, d->g_normal_tex);
-                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, tmp);
-                for (int i = 0; i < n; i++) {
-                    gbuf->normal[i*3+0] = tmp[i*4+0];
-                    gbuf->normal[i*3+1] = tmp[i*4+1];
-                    gbuf->normal[i*3+2] = tmp[i*4+2];
-                }
-                free(tmp);
-            }
-        }
+         * a legal image-binding format, so its unused .w is dropped. */
+        if (gbuf->object_id)
+            read_texture_rows(d, d->g_id_tex, GL_RED_INTEGER, GL_UNSIGNED_INT, 4,
+                              w, h, y0, y1, gbuf->object_id, 4);
+        if (gbuf->depth)
+            read_texture_rows(d, d->g_depth_tex, GL_RED, GL_FLOAT, 4,
+                              w, h, y0, y1, gbuf->depth, 4);
+        if (gbuf->normal)
+            read_texture_rows(d, d->g_normal_tex, GL_RGBA, GL_FLOAT, 16,
+                              w, h, y0, y1, gbuf->normal, 12);
     }
+}
+
+static void opengl_render(rt_renderer *r,
+                          const scene *scene_in,
+                          const scene_camera *camera,
+                          const rt_viewport *viewport,
+                          uint32_t *pixels,
+                          rt_gbuffer *gbuf) {
+    opengl_render_band(r, scene_in, camera, viewport, pixels, gbuf,
+                       0, viewport->height, 0);
 }
 
 static const char *opengl_name(const rt_renderer *r) {
@@ -2412,6 +2454,8 @@ rt_renderer *rt_opengl_renderer_create(void) {
 
     r->destroy_fn   = opengl_destroy;
     r->render_fn    = opengl_render;
+    r->render_band_fn = opengl_render_band;
+    r->needs_creator_thread = 1;   /* the GL context is bound to it */
     r->name_fn      = opengl_name;
     r->backend_data = d;
     return r;

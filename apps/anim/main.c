@@ -402,8 +402,10 @@ static void display_pixels(GLuint tex, GLuint fbo, const uint32_t *pixels,
 
 static void usage(const char *argv0) {
     fprintf(stderr,
-            "Usage: %s [-G|--gpu] [--load-fbx <path>]\n"
-            "  -G, --gpu          Start with the OpenGL backend (TAB toggles).\n"
+            "Usage: %s [-G|--gpu] [-M|--multi] [--load-fbx <path>]\n"
+            "  -G, --gpu          Start with the OpenGL backend (TAB cycles).\n"
+            "  -M, --multi        Start with CPU and OpenGL splitting each frame\n"
+            "                     (TAB cycles CPU, OpenGL, both).\n"
             "  --load-fbx <path>  Load and play the first animation from an FBX\n"
             "                     file. Both rigid and skinned meshes are\n"
             "                     supported and animated.\n",
@@ -418,6 +420,8 @@ int main(int argc, char **argv) {
             fbx_path = argv[++i];
         } else if (strcmp(argv[i], "-G") == 0 || strcmp(argv[i], "--gpu") == 0) {
             preferred = RT_BACKEND_OPENGL;
+        } else if (strcmp(argv[i], "-M") == 0 || strcmp(argv[i], "--multi") == 0) {
+            preferred = RT_BACKEND_MULTI;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
             return 0;
@@ -456,11 +460,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "no raytrace backend available\n");
         return 1;
     }
-    rt_renderer *rnd = (preferred == RT_BACKEND_OPENGL && gpu_rnd) ? gpu_rnd
+    /* Both at once: each frame split between them. Borrows the two
+     * renderers above, so it must be destroyed before them. */
+    rt_renderer *pair[2] = { cpu_rnd, gpu_rnd };
+    rt_renderer *multi_rnd = (cpu_rnd && gpu_rnd) ? rt_multi_create_with(pair, 2) : NULL;
+    if (preferred == RT_BACKEND_MULTI && !multi_rnd)
+        fprintf(stderr, "anim: --multi needs both the CPU and OpenGL backends\n");
+    rt_renderer *rnd = (preferred == RT_BACKEND_MULTI && multi_rnd) ? multi_rnd
+                     : (preferred == RT_BACKEND_OPENGL && gpu_rnd) ? gpu_rnd
                      : (cpu_rnd ? cpu_rnd : gpu_rnd);
     fprintf(stderr, "anim: active backend = %s%s\n",
             rt_renderer_name(rnd),
-            (cpu_rnd && gpu_rnd) ? " (TAB toggles)" : "");
+            (cpu_rnd && gpu_rnd) ? " (TAB cycles CPU / OpenGL / both)" : "");
 
     scene *s = NULL;
     if (fbx_path) {
@@ -541,7 +552,8 @@ int main(int argc, char **argv) {
                 if (e.key.keysym.sym == SDLK_SPACE)  paused = !paused;
                 if (e.key.keysym.sym == SDLK_r)      orbit_reset(&cam_orbit);
                 if (e.key.keysym.sym == SDLK_TAB && cpu_rnd && gpu_rnd) {
-                    rnd = (rnd == cpu_rnd) ? gpu_rnd : cpu_rnd;
+                    rnd = (rnd == cpu_rnd) ? gpu_rnd
+                        : (rnd == gpu_rnd && multi_rnd) ? multi_rnd : cpu_rnd;
                     fprintf(stderr, "anim: backend = %s\n", rt_renderer_name(rnd));
                 }
             }
@@ -573,8 +585,18 @@ int main(int argc, char **argv) {
 
         fps_frames++;
         if (now - fps_last >= 1000) {
-            snprintf(title, sizeof(title), "Anim — %d FPS %s t=%.2fs",
-                     fps_frames, paused ? "[paused]" : "[playing]", anim_time);
+            /* With both backends, show how the frame is being split. */
+            char split[96] = "";
+            rt_multi_stats ms;
+            if (rt_multi_get_stats(rnd, &ms) == 0) {
+                size_t len = 0;
+                for (int i = 0; i < ms.workers && len < sizeof split; i++)
+                    len += (size_t)snprintf(split + len, sizeof split - len, "%s%s %.0f%%",
+                                            i ? " / " : " — ", ms.w[i].name,
+                                            100.0 * (ms.w[i].y1 - ms.w[i].y0) / render_h);
+            }
+            snprintf(title, sizeof(title), "Anim — %d FPS %s t=%.2fs%s",
+                     fps_frames, paused ? "[paused]" : "[playing]", anim_time, split);
             SDL_SetWindowTitle(window, title);
             fps_frames = 0; fps_last = now;
         }
@@ -582,6 +604,7 @@ int main(int argc, char **argv) {
 
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &tex);
+    rt_renderer_destroy(multi_rnd);   /* borrows the two below */
     rt_renderer_destroy(cpu_rnd);
     rt_renderer_destroy(gpu_rnd);
     free(pixels);

@@ -7,11 +7,14 @@
 FROM debian:bookworm
 
 # Kept in its own layer so source changes don't reinstall packages.
-# iproute2 provides `tc` for netem network shaping.
+# iproute2 provides `tc` for netem network shaping; the EGL / Mesa
+# packages give a headless software OpenGL 4.5 (llvmpipe) for
+# docker/gl-test.sh.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential autoconf automake libtool pkg-config \
       check libsdl2-dev iproute2 iputils-ping \
+      libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri \
  && rm -rf /var/lib/apt/lists/*
 
 COPY . /src

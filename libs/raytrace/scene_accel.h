@@ -28,4 +28,11 @@ void rt_scene_accel_dispose(rt_scene_accel *a);
  * Pass a non-const scene because skinning rewrites mesh vertex data. */
 int rt_scene_accel_resolve(rt_scene_accel *a, scene *s);
 
+/* Same, but with skin == 0 the skinning pass is skipped: the caller has
+ * already skinned the scene this frame (the multi-device backend skins
+ * once, then several renderers resolve transforms concurrently, which
+ * only reads the scene). Skinning starts from the rest pose each time,
+ * so skinning once and sharing the result matches skinning per renderer. */
+int rt_scene_accel_resolve_ex(rt_scene_accel *a, scene *s, int skin);
+
 #endif

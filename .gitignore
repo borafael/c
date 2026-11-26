@@ -172,3 +172,5 @@ libs/sysinfo/tests/check_sysinfo
 libs/sysinfo/tests/.dirstamp
 libs/sysinfo/tools/sysinfo
 libs/sysinfo/tools/.dirstamp
+libs/raytrace/tests/check_multi
+libs/raytrace/multi/.dirstamp

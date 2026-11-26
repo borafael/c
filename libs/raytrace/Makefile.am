@@ -1,6 +1,6 @@
 noinst_LTLIBRARIES = libraytrace.la
 
-libraytrace_la_SOURCES = renderer.c scene_accel.c gl_compat.c
+libraytrace_la_SOURCES = renderer.c scene_accel.c gl_compat.c multi/renderer.c
 
 if BUILD_CPU_BACKEND
 libraytrace_la_SOURCES += cpu/renderer.c cpu/render_chunk.c \
@@ -52,6 +52,19 @@ tests_check_scene_bvh_LDADD   = libraytrace.la \
                                 $(top_builddir)/libs/thread/libthread.la \
                                 $(CHECK_LIBS) $(GL_LIBS) -lm -lpthread
 TESTS += tests/check_scene_bvh
+
+check_PROGRAMS += tests/check_multi
+tests_check_multi_SOURCES = tests/check_multi.c tests/test_scenes.h
+EXTRA_DIST = tests/gl_multi_check.c
+tests_check_multi_CFLAGS  = $(CHECK_CFLAGS) \
+                            -I$(srcdir) \
+                            -I$(top_srcdir)/libs/math \
+                            -I$(top_srcdir)/libs/scene
+tests_check_multi_LDADD   = libraytrace.la \
+                            $(top_builddir)/libs/scene/libscene.la \
+                            $(top_builddir)/libs/thread/libthread.la \
+                            $(CHECK_LIBS) $(GL_LIBS) -lm -lpthread
+TESTS += tests/check_multi
 endif
 endif
 
