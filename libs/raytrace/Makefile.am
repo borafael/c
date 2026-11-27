@@ -1,6 +1,7 @@
 noinst_LTLIBRARIES = libraytrace.la
 
-libraytrace_la_SOURCES = renderer.c scene_accel.c gl_compat.c multi/renderer.c
+libraytrace_la_SOURCES = renderer.c scene_accel.c gl_compat.c multi/renderer.c \
+                         remote/wire.c remote/session.c remote/client.c
 
 if BUILD_CPU_BACKEND
 libraytrace_la_SOURCES += cpu/renderer.c cpu/render_chunk.c \
@@ -15,18 +16,33 @@ noinst_HEADERS = viewport.h renderer.h scene_accel.h gl_compat.h \
                  sphere.h plane.h disc.h cylinder.h cone.h torus.h \
                  triangle.h box.h geodesic.h \
                  sprite.h heightfield.h mesh.h \
-                 cpu/render_chunk.h cpu/bvh.h cpu/scene_bvh.h
+                 cpu/render_chunk.h cpu/bvh.h cpu/scene_bvh.h \
+                 remote/wire.h remote/session.h
 libraytrace_la_CPPFLAGS = -I$(top_srcdir)/libs/math \
                           -I$(top_srcdir)/libs/scene \
                           -I$(top_srcdir)/libs/thread \
                           -I$(top_srcdir)/libs/raytrace \
+                          -I$(top_srcdir)/libs/net \
                           $(GL_CFLAGS)
-libraytrace_la_LIBADD = $(top_builddir)/libs/scene/libscene.la -lm
+libraytrace_la_LIBADD = $(top_builddir)/libs/scene/libscene.la \
+                        $(top_builddir)/libs/net/libnet.la $(NET_LIBS) -lm -lpthread
 
 if BUILD_OPENGL_BACKEND
 libraytrace_la_SOURCES += opengl/renderer.c
 libraytrace_la_CPPFLAGS += $(GL_CFLAGS)
 libraytrace_la_LIBADD += $(GL_LIBS)
+endif
+
+if BUILD_CPU_BACKEND
+# Headless split-frame runs, for remote workers (see docker/remote-test.sh).
+noinst_PROGRAMS = tools/rtsplit
+tools_rtsplit_SOURCES = tools/rtsplit.c
+tools_rtsplit_CFLAGS  = -I$(srcdir) -I$(top_srcdir)/libs/math \
+                        -I$(top_srcdir)/libs/scene -I$(top_srcdir)/libs/net
+tools_rtsplit_LDADD   = libraytrace.la $(top_builddir)/libs/scene/libscene.la \
+                        $(top_builddir)/libs/thread/libthread.la \
+                        $(top_builddir)/libs/net/libnet.la \
+                        $(GL_LIBS) $(NET_LIBS) -lm -lpthread
 endif
 
 if BUILD_TESTS
@@ -65,6 +81,20 @@ tests_check_multi_LDADD   = libraytrace.la \
                             $(top_builddir)/libs/thread/libthread.la \
                             $(CHECK_LIBS) $(GL_LIBS) -lm -lpthread
 TESTS += tests/check_multi
+
+check_PROGRAMS += tests/check_remote
+tests_check_remote_SOURCES = tests/check_remote.c tests/test_scenes.h
+tests_check_remote_CFLAGS  = $(CHECK_CFLAGS) \
+                             -I$(srcdir) \
+                             -I$(top_srcdir)/libs/math \
+                             -I$(top_srcdir)/libs/scene \
+                             -I$(top_srcdir)/libs/net
+tests_check_remote_LDADD   = libraytrace.la \
+                             $(top_builddir)/libs/scene/libscene.la \
+                             $(top_builddir)/libs/thread/libthread.la \
+                             $(top_builddir)/libs/net/libnet.la \
+                             $(CHECK_LIBS) $(GL_LIBS) $(NET_LIBS) -lm -lpthread
+TESTS += tests/check_remote
 endif
 endif
 

@@ -174,3 +174,8 @@ libs/sysinfo/tools/sysinfo
 libs/sysinfo/tools/.dirstamp
 libs/raytrace/tests/check_multi
 libs/raytrace/multi/.dirstamp
+libs/raytrace/tests/check_remote
+libs/raytrace/remote/.dirstamp
+libs/raytrace/tools/rtsplit
+libs/raytrace/tools/.dirstamp
+apps/rtworker/rtworker

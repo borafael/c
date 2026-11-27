@@ -80,13 +80,13 @@ static void cpu_destroy(rt_renderer *r) {
     free(r);
 }
 
-static void cpu_render_band(rt_renderer *r,
-                            const scene *scene_in,
-                            const scene_camera *camera,
-                            const rt_viewport *viewport,
-                            uint32_t *pixels,
-                            rt_gbuffer *gbuf,
-                            int y0, int y1, unsigned flags) {
+static int cpu_render_band(rt_renderer *r,
+                           const scene *scene_in,
+                           const scene_camera *camera,
+                           const rt_viewport *viewport,
+                           uint32_t *pixels,
+                           rt_gbuffer *gbuf,
+                           int y0, int y1, unsigned flags) {
     cpu_backend_data *d = r->backend_data;
     /* Skinning mutates mesh vertex buffers and BVHs; the rest of the
      * render path treats the scene as read-only. The renderer interface
@@ -131,6 +131,7 @@ static void cpu_render_band(rt_renderer *r,
         thread_pool_submit(d->pool, cpu_render_task_fn, &d->tasks[i]);
     }
     thread_pool_wait(d->pool);
+    return 0;
 }
 
 static void cpu_render(rt_renderer *r,
@@ -139,8 +140,8 @@ static void cpu_render(rt_renderer *r,
                        const rt_viewport *viewport,
                        uint32_t *pixels,
                        rt_gbuffer *gbuf) {
-    cpu_render_band(r, scene_in, camera, viewport, pixels, gbuf,
-                    0, viewport->height, 0);
+    (void)cpu_render_band(r, scene_in, camera, viewport, pixels, gbuf,
+                          0, viewport->height, 0);
 }
 
 static const char *cpu_name(const rt_renderer *r) {

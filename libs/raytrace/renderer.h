@@ -104,8 +104,9 @@ struct rt_renderer {
      * rt_renderer_set_interlace wrapper is NULL-safe. */
     void        (*set_interlace_fn)(struct rt_renderer *r, int field);
     /* Optional: render only rows [y0, y1) of the frame. NULL on backends
-     * that can't; rt_renderer_render_band reports that. */
-    void        (*render_band_fn)(struct rt_renderer *r,
+     * that can't; rt_renderer_render_band reports that. Returns 0, or -1
+     * if the band could not be rendered (a remote worker went away). */
+    int         (*render_band_fn)(struct rt_renderer *r,
                                   const scene *scene,
                                   const scene_camera *camera,
                                   const rt_viewport *viewport,
@@ -192,7 +193,8 @@ void rt_renderer_set_interlace(rt_renderer *r, int field);
  * frame, so several renderers can work on one scene at once (skinning
  * rewrites the scene; everything else only reads it).
  *
- * Returns 0, or -1 if this backend can't render bands (nothing drawn).
+ * Returns 0, or -1 if this backend can't render bands or failed to
+ * (a remote worker that disconnected); rows may then be partly drawn.
  */
 int rt_renderer_render_band(rt_renderer *r,
                             const scene *scene,
@@ -223,7 +225,10 @@ void rt_scene_prepare(scene *s);
  *     "cpu"          the CPU backend, all threads
  *     "cpu:4"        the CPU backend with 4 threads
  *     "opengl"       the OpenGL backend (needs a current GL context)
- * e.g. "cpu,opengl" or "cpu:6,cpu:6". NULL means the RT_MULTI
+ *     "remote:HOST[:PORT]"   an rtworker on another machine
+ *                    (rt_remote_create)
+ *     "remote:auto"  every idle rtworker announcing on the LAN
+ * e.g. "cpu,opengl", "cpu:6,cpu:6" or "cpu,remote:192.168.1.20". NULL means the RT_MULTI
  * environment variable, or "cpu,opengl" if it is unset. Workers that
  * can't be created (no GL context, say) are skipped with a message;
  * returns NULL only if none could be.
@@ -244,10 +249,11 @@ rt_renderer *rt_multi_create_with(rt_renderer *const *workers, int n);
 typedef struct {
     int workers;
     struct {
-        char  name[24];   /* "CPU x6", "OpenGL" */
+        char  name[48];   /* "CPU x6", "OpenGL", "attic (CPU x3)" */
         int   y0, y1;     /* band rendered last frame */
         float ms;         /* how long it took */
         float share;      /* fraction of the frame it gets next */
+        int   dead;       /* failed (a remote worker went away): no rows */
     } w[RT_MULTI_WORKERS_MAX];
     float frame_ms;       /* wall time of the last frame */
 } rt_multi_stats;
@@ -255,5 +261,56 @@ typedef struct {
 /** Stats from the last frame. Returns 0, or -1 if r isn't a multi
  * renderer. */
 int rt_multi_get_stats(const rt_renderer *r, rt_multi_stats *out);
+
+/* ---- remote rendering ---- */
+
+/* Service name, protocol version and default port (TCP and UDP) of
+ * rtworker, the daemon that renders bands for other machines. */
+#define RT_REMOTE_SERVICE "rtrender"
+#define RT_REMOTE_VERSION 1
+#define RT_REMOTE_PORT    7420
+
+/**
+ * A renderer that draws on an rtworker over the network: "host" or
+ * "host:port". Connects and handshakes before returning (up to a few
+ * seconds); NULL if the worker can't be reached or refuses (it prints
+ * why). Meant as a worker of a multi renderer ("cpu,remote:HOST"),
+ * which gives it the rows it can deliver in time and takes them back
+ * if the connection drops: from then on its bands fail.
+ *
+ * The scene is sent every frame; large buffers (textures, meshes,
+ * skins) only when they change. Buffers the scene borrows (texture and
+ * sprite pixels, heightfields) are assumed unchanged while their
+ * address and size are: call rt_remote_buffers_changed after editing
+ * one in place.
+ */
+rt_renderer *rt_remote_create(const char *address);
+
+/**
+ * Listen for rtworkers announcing on the LAN for wait_ms and write the
+ * addresses ("a.b.c.d:port") of up to max idle ones into addrs.
+ * Returns how many were found. The multi spec "remote:auto" uses this
+ * and connects to every one.
+ */
+int rt_remote_discover(int wait_ms, char (*addrs)[32], int max);
+
+/** Borrowed scene buffers were edited in place: look at them again. */
+void rt_remote_buffers_changed(void);
+
+typedef struct {
+    char     worker[64];      /* the worker's name and devices */
+    int      connected;       /* 0 once the connection dropped */
+    char     reason[128];     /* why it dropped */
+    float    rtt_ms;          /* smoothed round trip */
+    float    render_ms;       /* last band: rendering on the worker */
+    float    total_ms;        /* last band: request to pixels here */
+    uint64_t sent_last;       /* bytes sent for the last band (scene + new blobs) */
+    uint64_t received_last;   /* bytes received for it (pixels) */
+    uint32_t blobs_last;      /* large buffers uploaded for it */
+    uint64_t frames;
+} rt_remote_stats;
+
+/** Returns 0, or -1 if r isn't a remote renderer. */
+int rt_remote_get_stats(const rt_renderer *r, rt_remote_stats *out);
 
 #endif /* RT_RENDERER_H */

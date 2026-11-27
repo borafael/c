@@ -71,8 +71,7 @@ int rt_renderer_render_band(rt_renderer *r,
     if (y0 < 0) y0 = 0;
     if (y1 > viewport->height) y1 = viewport->height;
     if (y0 >= y1) return 0;
-    r->render_band_fn(r, scene, camera, viewport, pixels, gbuf, y0, y1, flags);
-    return 0;
+    return r->render_band_fn(r, scene, camera, viewport, pixels, gbuf, y0, y1, flags) == 0 ? 0 : -1;
 }
 
 int rt_renderer_supports_bands(const rt_renderer *r) {

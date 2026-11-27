@@ -161,6 +161,36 @@ START_TEST(test_tiny_frames)
 }
 END_TEST
 
+START_TEST(test_multi_renders_bands)
+{
+    /* An rtworker hands its multi renderer one band of the host's frame;
+     * the band is split again across this machine's workers. */
+    scene *s = spheres_scene();
+    scene_camera *cam = camera();
+    rt_renderer *single = rt_cpu_renderer_create_threads(2);
+    rt_renderer *m = rt_multi_create("cpu:1,cpu:2");
+    static frame full, band;
+    render(single, s, cam, &full);
+    rt_viewport vp = {W, H, (float)M_PI / 3.0f};
+    for (int f = 0; f < 4; f++) {
+        for (int i = 0; i < W * H; i++) band.px[i] = 0xDEADBEEFu;
+        ck_assert_int_eq(rt_renderer_render_band(m, s, cam, &vp, band.px, NULL, 13, 47, 0), 0);
+        for (int i = 0; i < W * H; i++) {
+            int y = i / W;
+            ck_assert_uint_eq(band.px[i], (y >= 13 && y < 47) ? full.px[i] : 0xDEADBEEFu);
+        }
+        rt_multi_stats st;
+        rt_multi_get_stats(m, &st);
+        ck_assert_int_eq(st.w[0].y0, 13);
+        ck_assert_int_eq(st.w[1].y1, 47);
+    }
+    rt_renderer_destroy(m);
+    rt_renderer_destroy(single);
+    scene_camera_destroy(cam);
+    scene_destroy(s);
+}
+END_TEST
+
 START_TEST(test_bad_specs)
 {
     ck_assert_ptr_null(rt_multi_create("nonsense"));
@@ -170,9 +200,10 @@ START_TEST(test_bad_specs)
     rt_multi_stats st;
     rt_multi_get_stats(m, &st);
     rt_renderer_destroy(m);
-    /* A multi renderer can't be a worker of another. */
+    /* A multi renderer renders bands (an rtworker splits the host's band
+     * across its devices) but can't be a worker of another. */
     rt_renderer *inner = rt_multi_create("cpu:1");
-    ck_assert(!rt_renderer_supports_bands(inner));
+    ck_assert(rt_renderer_supports_bands(inner));
     ck_assert_ptr_null(rt_multi_create_with(&inner, 1));
     rt_renderer_destroy(inner);
 }
@@ -189,15 +220,16 @@ static double ms_now(void) {
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
-static void slow_band(rt_renderer *r, const scene *s, const scene_camera *c,
-                      const rt_viewport *vp, uint32_t *px, rt_gbuffer *g,
-                      int y0, int y1, unsigned flags) {
+static int slow_band(rt_renderer *r, const scene *s, const scene_camera *c,
+                     const rt_viewport *vp, uint32_t *px, rt_gbuffer *g,
+                     int y0, int y1, unsigned flags) {
     slow_data *d = r->backend_data;
     double t0 = ms_now();
     rt_renderer_render_band(d->inner, s, c, vp, px, g, y0, y1, flags);
     double extra = (ms_now() - t0) * d->slow;
     struct timespec ts = { (time_t)(extra / 1000), (long)(fmod(extra, 1000.0) * 1e6) };
     nanosleep(&ts, NULL);
+    return 0;
 }
 static const char *slow_name(const rt_renderer *r) { (void)r; return "slow"; }
 
@@ -247,6 +279,7 @@ static Suite *multi_suite(void) {
     tcase_add_test(tc, test_multi_matches_single);
     tcase_add_test(tc, test_multi_skinned_mesh);
     tcase_add_test(tc, test_tiny_frames);
+    tcase_add_test(tc, test_multi_renders_bands);
     tcase_add_test(tc, test_bad_specs);
     tcase_add_test(tc, test_balances_towards_faster_worker);
     suite_add_tcase(s, tc);

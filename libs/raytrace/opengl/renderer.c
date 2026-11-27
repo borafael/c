@@ -2289,13 +2289,13 @@ static void read_texture_rows(opengl_backend_data *d, GLuint tex, GLenum format,
     }
 }
 
-static void opengl_render_band(rt_renderer *r,
-                               const scene *scene_in,
-                               const scene_camera *camera,
-                               const rt_viewport *viewport,
-                               uint32_t *pixels,
-                               rt_gbuffer *gbuf,
-                               int y0, int y1, unsigned flags) {
+static int opengl_render_band(rt_renderer *r,
+                              const scene *scene_in,
+                              const scene_camera *camera,
+                              const rt_viewport *viewport,
+                              uint32_t *pixels,
+                              rt_gbuffer *gbuf,
+                              int y0, int y1, unsigned flags) {
     opengl_backend_data *d = r->backend_data;
     int w = viewport->width;
     int h = viewport->height;
@@ -2410,6 +2410,7 @@ static void opengl_render_band(rt_renderer *r,
             read_texture_rows(d, d->g_normal_tex, GL_RGBA, GL_FLOAT, 16,
                               w, h, y0, y1, gbuf->normal, 12);
     }
+    return 0;
 }
 
 static void opengl_render(rt_renderer *r,
@@ -2418,8 +2419,8 @@ static void opengl_render(rt_renderer *r,
                           const rt_viewport *viewport,
                           uint32_t *pixels,
                           rt_gbuffer *gbuf) {
-    opengl_render_band(r, scene_in, camera, viewport, pixels, gbuf,
-                       0, viewport->height, 0);
+    (void)opengl_render_band(r, scene_in, camera, viewport, pixels, gbuf,
+                             0, viewport->height, 0);
 }
 
 static const char *opengl_name(const rt_renderer *r) {

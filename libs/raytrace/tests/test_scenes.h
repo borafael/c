@@ -13,7 +13,7 @@
 #include "matrix.h"
 #include "scene.h"
 
-static void add_basics(scene *s) {
+static inline void add_basics(scene *s) {
     scene_set_background(s, (scene_color){20, 30, 50}, -1);
     scene_set_ambient(s, 0.3f);
     scene_add_light(s, (scene_light){.direction = {0.4f, 0.8f, 0.3f}, .intensity = 0.8f});
@@ -25,7 +25,7 @@ static void add_basics(scene *s) {
                                      .material = scene_add_material(s, floor)});
 }
 
-static scene *spheres_scene(void) {
+static inline scene *spheres_scene(void) {
     scene *s = scene_create();
     add_basics(s);
     for (int i = 0; i < 40; i++) {
@@ -44,7 +44,7 @@ static scene *spheres_scene(void) {
 /* A vertical strip of quads skinned to two bones: bone 2 bends the top
  * half. Changing its rotation per frame moves the vertices. */
 enum { SEG = 12 };
-static scene *skinned_scene(void) {
+static inline scene *skinned_scene(void) {
     scene *s = scene_create();
     add_basics(s);
     int nv = (SEG + 1) * 2;
@@ -108,7 +108,7 @@ static scene *skinned_scene(void) {
     return s;
 }
 
-static scene_camera *camera(void) {
+static inline scene_camera *camera(void) {
     vector eye = {6, 3.5f, 7}, at = {0, 1, 0};
     return scene_camera_create(eye, vector_normalize(vector_sub(at, eye)));
 }
