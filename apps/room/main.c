@@ -27,6 +27,7 @@
 
 #define GL_GLEXT_PROTOTYPES 1
 #include "gl_compat.h"
+#include "sdl_display.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -180,8 +181,8 @@ static int build_room(scene *s) {
 
     /* A black hole hovering in the middle of the room. It starts hidden;
      * main() drives its mass live (B spawns/collapses it, [ ] resize it),
-     * easing mass up from 0 so it grows in. Curved-ray tracing is
-     * CPU-only — the OpenGL backend ignores black holes (TAB to compare).
+     * easing mass up from 0 so it grows in. Both the CPU and OpenGL
+     * backends trace the curved rays (TAB to compare).
      * The initial mass here is just a placeholder; main() overwrites it
      * each frame. */
     scene_add_blackhole(s, (scene_blackhole){
@@ -235,9 +236,7 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "SDL init failed: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    sdl_display_request_context();
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     int window_w = INIT_WINDOW_W, window_h = INIT_WINDOW_H;
@@ -353,10 +352,8 @@ int main(int argc, char *argv[]) {
                 if (k == SDLK_b) {
                     /* Spawn (grow in) if gone, else collapse (shrink out). */
                     bh_target = (bh_target > 0.0f) ? 0.0f : BH_FULL;
-                    fprintf(stderr, "Black hole: %s%s\n",
-                            bh_target > 0.0f ? "growing" : "collapsing",
-                            (bh_target > 0.0f && active == gpu_rnd)
-                                ? " (CPU backend only — TAB to lens)" : "");
+                    fprintf(stderr, "Black hole: %s\n",
+                            bh_target > 0.0f ? "growing" : "collapsing");
                 }
                 if (k == SDLK_RIGHTBRACKET) bh_target += 0.03f;  /* bigger */
                 if (k == SDLK_LEFTBRACKET) {                     /* smaller */
@@ -365,9 +362,12 @@ int main(int argc, char *argv[]) {
                 }
                 if (bh_target > 0.5f) bh_target = 0.5f;          /* r_s = 1.0 */
                 if (k == SDLK_TAB) {
-                    if (active == cpu_rnd && gpu_rnd) active = gpu_rnd;
-                    else if (active == gpu_rnd && cpu_rnd) active = cpu_rnd;
-                    fprintf(stderr, "Renderer: %s\n", rt_renderer_name(active));
+                    if (!cpu_rnd || !gpu_rnd) {
+                        sdl_display_note_single_backend(rt_renderer_name(active));
+                    } else {
+                        active = (active == cpu_rnd) ? gpu_rnd : cpu_rnd;
+                        fprintf(stderr, "Renderer: %s\n", rt_renderer_name(active));
+                    }
                 }
                 if (k == SDLK_F11) {
                     fullscreen = !fullscreen;

@@ -99,6 +99,12 @@ if test "x$enable_opengl" != "xno"; then
                 AC_MSG_ERROR([OpenGL compute backend needs GL 4.3; macOS stops at 4.1])
             fi
             ;;
+        darwin*)
+            # macOS caps OpenGL at 4.1 — no compute shaders.
+            if test "x$enable_opengl" = "xyes"; then
+                AC_MSG_ERROR([OpenGL compute backend needs GL 4.3; macOS stops at 4.1])
+            fi
+            ;;
         *)
             AC_CHECK_LIB([GL], [glCreateShader],
                 [have_opengl_backend=yes],
@@ -207,6 +213,7 @@ AC_CONFIG_FILES([
     apps/outpost/Makefile
     apps/kmeans/Makefile
     apps/ricochet/Makefile
+    apps/bestiary/Makefile
 ])
 if test "x$build_term" = "xyes"; then
     AC_CONFIG_FILES([libs/term/Makefile apps/tty3d/Makefile])

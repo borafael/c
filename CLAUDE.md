@@ -135,12 +135,23 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   CHECK tests) in SDL_GetPrefPath: scores.txt for the
 │   │                     #   arena, scores-ID.txt for the rest (--scores FILE);
 │   │                     #   bot / title-screen games never record.
-│   └── outpost/          # Top-down jeep roaming an island military base.
-│                         #   ASCII tile map (soil / shallow / deep water,
-│                         #   walls, turrets, hangars, tents, ...) greedily
-│                         #   merged into primitives; per-frame camera-
-│                         #   footprint culling. --shot out.ppm renders a
-│                         #   headless screenshot (CPU backend, no window).
+│   ├── outpost/          # Top-down jeep roaming an island military base.
+│   │                     #   ASCII tile map (soil / shallow / deep water,
+│   │                     #   walls, turrets, hangars, tents, ...) greedily
+│   │                     #   merged into primitives; per-frame camera-
+│   │                     #   footprint culling. --shot out.ppm renders a
+│   │                     #   headless screenshot (CPU backend, no window).
+│   └── bestiary/         # Gallery of eldritch / sci-fi horror entities, each a
+│                         #   handful of primitives on a plinth (Ophan,
+│                         #   Yog-Sothoth, Cthulhu, Shoggoth, Elder Thing,
+│                         #   Yithian, Haunter, Azathoth, Colour Out of Space,
+│                         #   Mi-Go, Hound of Tindalos, Dhole, Star Vampire,
+│                         #   Returned Probe, Last Astronaut). One pure
+│                         #   build(scene, t, cam) per creature in
+│                         #   creatures.c; kit.c holds capsule-chain
+│                         #   tentacles + per-frame eye textures that track
+│                         #   the camera. Azathoth lenses via a black hole
+│                         #   (heavy — L toggles).
 ├── scripts/              # build-windows.sh (MinGW cross-compile, all apps), Blender sprite tools
 └── docs/                 # slice-sprite-guide.md, ideas/, plans/, superpowers/
 ```
@@ -160,7 +171,7 @@ make check                 # Run unit tests (CHECK framework)
 
 Top-level `SUBDIRS` enforces build order: `libs/math libs/thread libs/physics libs/scene libs/raytrace libs/postfx libs/ini libs/slice libs/battleforge` then every app. `libs/term` and `apps/tty3d` are appended conditionally on `BUILD_TERM` (POSIX hosts only — skipped on MinGW). `apps/ttycam` is further gated on `BUILD_TTYCAM`, set only when `configure` finds `linux/videodev2.h` (V4L2 webcam capture — Linux-only, skipped on macOS).
 
-The compute backend is gated in `configure.ac` via `AM_CONDITIONAL` + `AC_DEFINE`. CPU is always built; the OpenGL compute backend requires GL 4.3+ (Linux and Windows; macOS stops at GL 4.1). Display GL (used by every app for the FBO blit) is always linked: `-lGL` on Linux, `-lopengl32` on Windows. On Windows `opengl32.dll` only exports GL 1.1, so every newer entry point — the FBO/blit set and the compute backend's GL 4.3 surface — is loaded at runtime by `gl_compat_init()` (`libs/raytrace/gl_compat.{h,c}`, one X-macro list per group). Apps must call it after creating the GL context and before creating an `RT_BACKEND_OPENGL` renderer; if the driver lacks any compute entry point, `gl_compat_has_compute()` is 0 and the backend declines so apps fall back to CPU. `build-windows.sh` passes `--enable-opengl`.
+The compute backend is gated in `configure.ac` via `AM_CONDITIONAL` + `AC_DEFINE`. CPU is always built; the OpenGL compute backend requires GL 4.3+ (Linux and Windows; macOS stops at GL 4.1). Display GL (used by every app for the FBO blit) is always linked: `-lGL` on Linux, `-lopengl32` on Windows. On Windows `opengl32.dll` only exports GL 1.1, so every newer entry point — the FBO/blit set and the compute backend's GL 4.3 surface — is loaded at runtime by `gl_compat_init()` (`libs/raytrace/gl_compat.{h,c}`, one X-macro list per group). Apps must call it after creating the GL context and before creating an `RT_BACKEND_OPENGL` renderer; if the driver lacks any compute entry point, `gl_compat_has_compute()` is 0 and the backend declines so apps fall back to CPU. `build-windows.sh` passes `--enable-opengl`. Apps request their GL context through `sdl_display_request_context()` (`libs/raytrace/sdl_display.h`, header-only): 4.3 core everywhere except macOS, which caps core contexts at 4.1 — so macOS builds are CPU-backend only, and TAB reports that via `sdl_display_note_single_backend()` instead of silently doing nothing.
 
 ### Cross-compile to Windows
 
@@ -169,7 +180,7 @@ scripts/build-windows.sh             # produces build/win64/<app>/
 scripts/build-windows.sh --clean     # wipe build/win64-build first
 ```
 
-Builds every app in the `APPS` array (currently: `anim`, `barrier`, `bloom`, `comic`, `crt`, `halftone`, `mech`, `mirrors`, `nbody`, `orb`, `pixelart`, `ricochet`, `rlyeh`, `room`, `rtdemo`, `showcase`, `toon`). Requires `gcc-mingw-w64-x86-64-posix` (Linux) or `brew install mingw-w64 gnu-sed` (macOS — libtool's wrapper generation needs GNU sed, which the script picks up as `gsed`) and `deps/SDL2-2.30.11/x86_64-w64-mingw32/`. Each app gets its own staged dir with the `.exe`, `SDL2.dll`, `libwinpthread-1.dll`, and any per-app asset directories. `bloom`, `comic`, `crt`, `halftone`, `pixelart`, `showcase`, and `toon` are listed in `SHARED_VALKYRIE_APPS` so the script also copies `apps/mech/assets/valkyrie.{obj,mtl}` next to their EXEs. The script does an out-of-tree build under `build/win64-build/`, so an in-tree Linux build (if any) must be `make distclean`'d first.
+Builds every app in the `APPS` array (currently: `anim`, `barrier`, `bestiary`, `bloom`, `comic`, `crt`, `halftone`, `mech`, `mirrors`, `nbody`, `orb`, `pixelart`, `ricochet`, `rlyeh`, `room`, `rtdemo`, `showcase`, `toon`). Requires `gcc-mingw-w64-x86-64-posix` (Linux) or `brew install mingw-w64 gnu-sed` (macOS — libtool's wrapper generation needs GNU sed, which the script picks up as `gsed`) and `deps/SDL2-2.30.11/x86_64-w64-mingw32/`. Each app gets its own staged dir with the `.exe`, `SDL2.dll`, `libwinpthread-1.dll`, and any per-app asset directories. `bloom`, `comic`, `crt`, `halftone`, `pixelart`, `showcase`, and `toon` are listed in `SHARED_VALKYRIE_APPS` so the script also copies `apps/mech/assets/valkyrie.{obj,mtl}` next to their EXEs. The script does an out-of-tree build under `build/win64-build/`, so an in-tree Linux build (if any) must be `make distclean`'d first.
 
 ## Running
 
@@ -202,6 +213,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/ricochet/ricochet                 # Sphere FPS: title menu (START / HIGH SCORES / OPTIONS / QUIT), ESC or P pauses (WASD + mouse, hold LMB/SPACE to fire, hold RMB/G to charge a grenade and release to throw it (bursts on first contact into N of your spheres; wheel or Q/E sets N), walk over spheres to recollect, R restart, V cycle render resolution, TAB CPU/GPU; GPU by default when available; --cpu, --bot (skips the title), --fullscreen, --no-reflections, --ammo N magazine size (default 40), --start-ammo N rounds in hand at start, rest scattered on the floor, --wave N starting wave, --level FILE, F5 reloads the level file)
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
+./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
 ./apps/lowspec/lowspec --threads 1       # Headless CPU-raytrace bench (no SDL); --res, --interlace, --out
 ```
 
