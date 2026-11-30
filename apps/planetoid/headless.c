@@ -1,0 +1,103 @@
+#include "headless.h"
+#include "render.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int i = 0; i < w * h; i++) {
+        uint8_t rgb[3] = {(uint8_t)(px[i] >> 16), (uint8_t)(px[i] >> 8), (uint8_t)px[i]};
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    return 0;
+}
+
+/* The scripted walker: forward the whole time, curving gently, a jump
+ * every 2 s, glancing up and down. (A running jump on the home planet
+ * stays up ~1.8 s: the ground curves away under you and gravity weakens
+ * with height, so it floats longer than a standing one.) */
+static input script(int frame) {
+    float t = (float)frame / 60.0f;
+    input in = {0};
+    in.move_f = 1.0f;
+    in.look_dx = 0.25f / 60.0f;
+    in.look_dy = 0.15f * cosf(t * 0.8f) / 60.0f;
+    in.jump = frame > 30 && frame % 120 == 0;
+    return in;
+}
+
+int run_shot(world *w, const char *path, float sim_seconds, int width, int height) {
+    rt_renderer *rnd = rt_renderer_create(RT_BACKEND_CPU);
+    if (!rnd) { fprintf(stderr, "CPU renderer unavailable\n"); return 1; }
+    render_init();
+    scene *s = scene_create();
+    scene_camera *cam = scene_camera_create((vector){0, 0, 0}, (vector){0, 0, 1});
+    fx_state fx = {postfx_bloom_create(width, height), 1, 1};
+
+    const float dt = 1.0f / 60.0f;
+    vector start = w->pl.p;
+    float walked = 0.0f, worst = 0.0f;
+    for (int f = 0; f < (int)(sim_seconds / dt); f++) {
+        vector before = w->pl.p;
+        input in = script(f);
+        world_update(w, &in, dt);
+        walked += vector_magnitude(vector_sub(w->pl.p, before));
+        if (w->pl.grounded && fabsf(player_altitude(w)) > worst) worst = fabsf(player_altitude(w));
+    }
+
+    uint32_t *px = calloc((size_t)width * (size_t)height, sizeof *px);
+    render_frame(w, rnd, s, cam, px, width, height, &fx);
+    int rc = write_ppm(path, px, width, height);
+
+    vector up = player_up(w);
+    float arc = acosf(fmaxf(-1.0f, fminf(1.0f, vector_dot(
+                    vector_normalize(vector_sub(start, w->planets[w->pl.owner].c)), up))));
+    fprintf(stderr, "sim %.1fs: walked %.1f m (%.0f deg round the planet), jumps %d, landings %d, "
+                    "%s, worst ground error %.5f m\n",
+            sim_seconds, walked, arc * 57.2958f, w->pl.jumps, w->pl.landings,
+            w->pl.grounded ? "grounded" : "in the air", worst);
+    fprintf(stderr, "up %.3f %.3f %.3f  |fwd| %.6f  fwd.up %.6f\n", up.x, up.y, up.z,
+            vector_magnitude(w->pl.fwd), vector_dot(w->pl.fwd, up));
+    fprintf(stderr, "-> %s\n", path);
+
+    free(px);
+    postfx_bloom_destroy(fx.bloom);
+    scene_camera_destroy(cam);
+    scene_destroy(s);
+    rt_renderer_destroy(rnd);
+    return rc == 0 ? 0 : 1;
+}
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+int run_bench(world *w, int width, int height, int frames) {
+    rt_renderer *rnd = rt_renderer_create(RT_BACKEND_CPU);
+    if (!rnd) { fprintf(stderr, "CPU renderer unavailable\n"); return 1; }
+    render_init();
+    scene *s = scene_create();
+    scene_camera *cam = scene_camera_create((vector){0, 0, 0}, (vector){0, 0, 1});
+    fx_state fx = {postfx_bloom_create(width, height), 1, 0};
+    uint32_t *px = calloc((size_t)width * (size_t)height, sizeof *px);
+    render_frame(w, rnd, s, cam, px, width, height, &fx);   /* warm-up */
+    double t0 = now_ms();
+    for (int f = 0; f < frames; f++) render_frame(w, rnd, s, cam, px, width, height, &fx);
+    double ms = (now_ms() - t0) / frames;
+    fprintf(stderr, "%dx%d: %.2f ms/frame (%.1f FPS), %d spheres, %d cones, %d tori\n",
+            width, height, ms, 1000.0 / ms, s->sphere_count, s->cone_count, s->torus_count);
+    free(px);
+    postfx_bloom_destroy(fx.bloom);
+    scene_camera_destroy(cam);
+    scene_destroy(s);
+    rt_renderer_destroy(rnd);
+    return 0;
+}

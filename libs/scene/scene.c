@@ -69,6 +69,21 @@ void scene_camera_place(scene_camera *cam, vector position, vector direction) {
     camera_update_orientation(cam);
 }
 
+void scene_camera_place_up(scene_camera *cam, vector position,
+                           vector direction, vector up_hint) {
+    cam->origin  = position;
+    cam->forward = vector_normalize(direction);
+    /* Same handedness as camera_update_orientation: right = up x forward. */
+    vector r = vector_cross(up_hint, cam->forward);
+    if (vector_magnitude(r) < 1e-6f) {
+        /* up_hint along the view: any axis not parallel to forward will do. */
+        vector a = fabsf(cam->forward.y) < 0.9f ? (vector){0, 1, 0} : (vector){1, 0, 0};
+        r = vector_cross(a, cam->forward);
+    }
+    cam->right = vector_normalize(r);
+    cam->up    = vector_cross(cam->forward, cam->right);
+}
+
 void scene_camera_destroy(scene_camera *cam) {
     if (!cam) return;
     free(cam);

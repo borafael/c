@@ -141,17 +141,29 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   merged into primitives; per-frame camera-
 │   │                     #   footprint culling. --shot out.ppm renders a
 │   │                     #   headless screenshot (CPU backend, no window).
-│   └── bestiary/         # Gallery of eldritch / sci-fi horror entities, each a
-│                         #   handful of primitives on a plinth (Ophan,
-│                         #   Yog-Sothoth, Cthulhu, Shoggoth, Elder Thing,
-│                         #   Yithian, Haunter, Azathoth, Colour Out of Space,
-│                         #   Mi-Go, Hound of Tindalos, Dhole, Star Vampire,
-│                         #   Returned Probe, Last Astronaut). One pure
-│                         #   build(scene, t, cam) per creature in
-│                         #   creatures.c; kit.c holds capsule-chain
-│                         #   tentacles + per-frame eye textures that track
-│                         #   the camera. Azathoth lenses via a black hole
-│                         #   (heavy — L toggles).
+│   ├── bestiary/         # Gallery of eldritch / sci-fi horror entities, each a
+│   │                     #   handful of primitives on a plinth (Ophan,
+│   │                     #   Yog-Sothoth, Cthulhu, Shoggoth, Elder Thing,
+│   │                     #   Yithian, Haunter, Azathoth, Colour Out of Space,
+│   │                     #   Mi-Go, Hound of Tindalos, Dhole, Star Vampire,
+│   │                     #   Returned Probe, Last Astronaut). One pure
+│   │                     #   build(scene, t, cam) per creature in
+│   │                     #   creatures.c; kit.c holds capsule-chain
+│   │                     #   tentacles + per-frame eye textures that track
+│   │                     #   the camera. Azathoth lenses via a black hole
+│   │                     #   (heavy — L toggles).
+│   └── planetoid/        # FPS on little planets (docs/ideas/planetoid/), milestone 1:
+│                         #   walk and jump on one sphere. Up = away from the
+│                         #   planet's centre; the heading is parallel-transported
+│                         #   each substep so straight ahead is a great circle (no
+│                         #   drift, nothing uses world +Y). Camera via
+│                         #   scene_camera_place_up. Boulders / beacon block (slide
+│                         #   along the ground), crystals decorate; other planets are
+│                         #   scenery until transfers. world.c is pure + CHECK-tested
+│                         #   (tests/check_world.c); app.c window/input; render.c
+│                         #   procedural star sky + scene + HUD (F3 debug readout);
+│                         #   headless.c --shot (scripted walk, prints ground error)
+│                         #   and --bench N.
 ├── scripts/              # build-windows.sh (MinGW cross-compile, all apps), Blender sprite tools
 └── docs/                 # slice-sprite-guide.md, ideas/, plans/, superpowers/
 ```
@@ -180,7 +192,7 @@ scripts/build-windows.sh             # produces build/win64/<app>/
 scripts/build-windows.sh --clean     # wipe build/win64-build first
 ```
 
-Builds every app in the `APPS` array (currently: `anim`, `barrier`, `bestiary`, `bloom`, `comic`, `crt`, `halftone`, `mech`, `mirrors`, `nbody`, `orb`, `pixelart`, `ricochet`, `rlyeh`, `room`, `rtdemo`, `showcase`, `toon`). Requires `gcc-mingw-w64-x86-64-posix` (Linux) or `brew install mingw-w64 gnu-sed` (macOS — libtool's wrapper generation needs GNU sed, which the script picks up as `gsed`) and `deps/SDL2-2.30.11/x86_64-w64-mingw32/`. Each app gets its own staged dir with the `.exe`, `SDL2.dll`, `libwinpthread-1.dll`, and any per-app asset directories. `bloom`, `comic`, `crt`, `halftone`, `pixelart`, `showcase`, and `toon` are listed in `SHARED_VALKYRIE_APPS` so the script also copies `apps/mech/assets/valkyrie.{obj,mtl}` next to their EXEs. The script does an out-of-tree build under `build/win64-build/`, so an in-tree Linux build (if any) must be `make distclean`'d first.
+Builds every app in the `APPS` array (currently: `anim`, `barrier`, `bestiary`, `bloom`, `comic`, `crt`, `halftone`, `mech`, `mirrors`, `nbody`, `orb`, `pixelart`, `planetoid`, `ricochet`, `rlyeh`, `room`, `rtdemo`, `showcase`, `toon`). Requires `gcc-mingw-w64-x86-64-posix` (Linux) or `brew install mingw-w64 gnu-sed` (macOS — libtool's wrapper generation needs GNU sed, which the script picks up as `gsed`) and `deps/SDL2-2.30.11/x86_64-w64-mingw32/`. Each app gets its own staged dir with the `.exe`, `SDL2.dll`, `libwinpthread-1.dll`, and any per-app asset directories. `bloom`, `comic`, `crt`, `halftone`, `pixelart`, `showcase`, and `toon` are listed in `SHARED_VALKYRIE_APPS` so the script also copies `apps/mech/assets/valkyrie.{obj,mtl}` next to their EXEs. The script does an out-of-tree build under `build/win64-build/`, so an in-tree Linux build (if any) must be `make distclean`'d first.
 
 ## Running
 
@@ -214,6 +226,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
+./apps/planetoid/planetoid               # Walk a little planet (WASD + mouse, SPACE jump, SHIFT sprint, F3 debug, V res, B bloom, R restart, ESC mouse/quit; --shot out.ppm [--sim S] [--size WxH], --bench N)
 ./apps/lowspec/lowspec --threads 1       # Headless CPU-raytrace bench (no SDL); --res, --interlace, --out
 ```
 
