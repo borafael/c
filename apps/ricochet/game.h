@@ -38,7 +38,8 @@
 #define REST_WALL     0.15f    /* walls soak up most of a hard shot */
 #define REST_ENEMY    0.12f
 #define REST_BALL     0.40f
-#define ROLL_FRICTION 3.5f     /* 1/s, horizontal damping while rolling */
+#define ROLL_FRICTION 15.0f    /* 1/s, horizontal damping while rolling:
+                                * a landed ball rolls only a few cm */
 #define PICKUP_R      1.05f    /* horizontal reach to grab a ball */
 #define PICKUP_MIN_AGE 0.35f   /* don't instantly re-grab the one you fired */
 #define HIT_MIN_SPEED 4.0f     /* normal impact speed that counts as damage */
