@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "gl_compat.h"
 #include "renderer.h"
@@ -42,6 +43,7 @@ typedef struct {
     char name[64];
     rt_renderer *r;
     int split;          /* a multi renderer: report shares */
+    int run;            /* not filtered out by --only */
 } config;
 
 typedef struct { int w, h; } size2;
@@ -100,9 +102,10 @@ static int parse_sizes(const char *arg, size2 *out) {
 static void usage(void) {
     fprintf(stderr,
         "usage: rtbench [--sizes WxH[,WxH...]] [--frames N] [--warmup N]\n"
-        "               [--gbuffer] [--spec SPEC]... [--save DIR]\n"
+        "               [--gbuffer] [--spec SPEC]... [--only NAME] [--save DIR]\n"
         "Times CPU, OpenGL and CPU+OpenGL split-frame rendering. Each --spec\n"
-        "adds a multi-renderer config, e.g. cpu,opengl,remote:auto.\n");
+        "adds a multi-renderer config, e.g. cpu,opengl,remote:auto. --only runs\n"
+        "just the config with that name (CPU, OpenGL, \"CPU + OpenGL\" or a spec).\n");
 }
 
 static void print_machine(void) {
@@ -130,7 +133,7 @@ int main(int argc, char **argv) {
     int nsizes = 3, frames = 120, warmup = 30, want_gbuf = 0;
     const char *specs[MAX_CONFIGS];
     int nspecs = 0;
-    const char *save = NULL;
+    const char *save = NULL, *only = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--sizes") && v) {
@@ -142,6 +145,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--gbuffer")) want_gbuf = 1;
         else if (!strcmp(a, "--spec") && v && nspecs < MAX_CONFIGS - 3) { specs[nspecs++] = v; i++; }
         else if (!strcmp(a, "--save") && v) { save = v; i++; }
+        else if (!strcmp(a, "--only") && v) { only = v; i++; }
         else { usage(); return 2; }
     }
     if (frames < 1) frames = 1;
@@ -200,19 +204,24 @@ int main(int argc, char **argv) {
     rt_renderer *gl = ctx && rt_renderer_available(RT_BACKEND_OPENGL)
                     ? rt_renderer_create(RT_BACKEND_OPENGL) : NULL;
     if (ctx && !gl) printf("         the OpenGL backend refused this context (needs compute shaders)\n");
-    if (cpu) cfg[ncfg++] = (config){"CPU", cpu, 0};
-    if (gl) cfg[ncfg++] = (config){"OpenGL", gl, 0};
+    if (cpu) cfg[ncfg++] = (config){.name = "CPU", .r = cpu};
+    if (gl) cfg[ncfg++] = (config){.name = "OpenGL", .r = gl};
     rt_renderer *pair[2] = {cpu, gl};
     rt_renderer *both = cpu && gl ? rt_multi_create_with(pair, 2) : NULL;
-    if (both) cfg[ncfg++] = (config){"CPU + OpenGL", both, 1};
+    if (both) cfg[ncfg++] = (config){.name = "CPU + OpenGL", .r = both, .split = 1};
     for (int i = 0; i < nspecs; i++) {
         rt_renderer *m = rt_multi_create(specs[i]);
         if (!m) { printf("spec \"%s\": no workers, skipped\n", specs[i]); continue; }
-        config c = {"", m, 1};
+        config c = {.r = m, .split = 1};
         snprintf(c.name, sizeof c.name, "%s", specs[i]);
         cfg[ncfg++] = c;
     }
-    if (!ncfg) { fprintf(stderr, "rtbench: no renderer\n"); return 1; }
+    int nrun = 0;
+    for (int c = 0; c < ncfg; c++) {
+        cfg[c].run = !only || !strcasecmp(only, cfg[c].name);
+        nrun += cfg[c].run;
+    }
+    if (!nrun) { fprintf(stderr, "rtbench: no config to run%s%s\n", only ? " named " : "", only ? only : ""); return 1; }
     printf("scene    tools/rtsplit's: 30 spheres, textured BVH grid mesh, skinned strip\n");
     printf("timing   %d warm-up + %d timed frames per config%s\n\n", warmup, frames,
            want_gbuf ? ", with G-buffer" : "");
@@ -234,6 +243,7 @@ int main(int argc, char **argv) {
 
         for (int c = 0; c < ncfg; c++) {
             img[c] = calloc(n, 4);
+            if (!cfg[c].run) continue;
             double share_rows[RT_MULTI_WORKERS_MAX] = {0}, worker_ms[RT_MULTI_WORKERS_MAX] = {0};
             rt_multi_stats st = {0};
             for (int f = 0; f < warmup + frames; f++) {
@@ -264,12 +274,13 @@ int main(int argc, char **argv) {
         int last = warmup + frames - 1;
         bench_scene_animate(s, cam, last);
         for (int c = 0; c < ncfg; c++)
-            rt_renderer_render(cfg[c].r, s, cam, &vp, img[c], want_gbuf ? &g : NULL);
-        if (cfg[0].r == cpu)
+            if (cfg[c].run) rt_renderer_render(cfg[c].r, s, cam, &vp, img[c], want_gbuf ? &g : NULL);
+        if (cfg[0].r == cpu && cfg[0].run)
             for (int c = 1; c < ncfg; c++)
+                if (cfg[c].run)
                 printf("  %-22s %.2f%% of pixels differ visibly from the CPU's\n",
                        cfg[c].name, differ_pct(img[0], img[c], n));
-        if (both) {
+        if (both && !only) {
             int ci = -1, gi = -1;
             for (int c = 0; c < ncfg; c++) {
                 if (cfg[c].r == cpu) ci = c;
@@ -283,6 +294,7 @@ int main(int argc, char **argv) {
         }
         if (save && si == 0)
             for (int c = 0; c < ncfg; c++) {
+                if (!cfg[c].run) continue;
                 char file[80];
                 int k = 0;
                 for (const char *q = cfg[c].name; *q && k < 70; q++)
