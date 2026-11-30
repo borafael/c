@@ -2269,11 +2269,12 @@ static int grow_scratch(opengl_backend_data *d, size_t need) {
     return 1;
 }
 
-/* Read a whole texture back, or only rows [y0, y1) of it. glGetTexImage
- * has no sub-rectangle form before GL 4.5, so a band attaches the texture
- * to a read framebuffer and takes just its rows with glReadPixels (row 0
- * of the texture is row 0 of the frame either way). If that fails it
- * reads the whole texture and copies the rows out. dst is the full-frame
+/* Read rows [y0, y1) of a texture back (all of them for a full frame).
+ * The texture is attached to a read framebuffer and the rows taken with
+ * glReadPixels (row 0 of the texture is row 0 of the frame): glGetTexImage
+ * has no sub-rectangle form before GL 4.5, and on NVIDIA it measured
+ * slower even for whole frames. If the framebuffer read fails it falls
+ * back to glGetTexImage of the whole texture. dst is the full-frame
  * buffer; texel_size is bytes per texel as returned; dst_texel_size is
  * bytes per pixel in dst (they differ only for normals, rgba32f on the
  * GPU and xyz floats on the host). */
@@ -2281,11 +2282,6 @@ static void read_texture_rows(opengl_backend_data *d, GLuint tex, GLenum format,
                               GLenum type, size_t texel_size, int w, int h,
                               int y0, int y1, void *dst, size_t dst_texel_size) {
     glBindTexture(GL_TEXTURE_2D, tex);
-    int full = y0 == 0 && y1 == h;
-    if (full && texel_size == dst_texel_size) {
-        glGetTexImage(GL_TEXTURE_2D, 0, format, type, dst);
-        return;
-    }
     uint8_t *out = dst;
     size_t rows = (size_t)(y1 - y0), first = (size_t)y0 * (size_t)w;
     int direct = texel_size == dst_texel_size;
@@ -2314,6 +2310,10 @@ static void read_texture_rows(opengl_backend_data *d, GLuint tex, GLenum format,
         }
     }
 
+    if (direct && y0 == 0 && y1 == h) {
+        glGetTexImage(GL_TEXTURE_2D, 0, format, type, dst);
+        return;
+    }
     if (!grow_scratch(d, (size_t)w * (size_t)h * texel_size)) return;
     glGetTexImage(GL_TEXTURE_2D, 0, format, type, d->scratch);
     const uint8_t *src = d->scratch;
