@@ -224,6 +224,7 @@ AC_CONFIG_FILES([
     apps/outpost/Makefile
     apps/kmeans/Makefile
     apps/rtworker/Makefile
+    apps/rtbench/Makefile
     apps/ricochet/Makefile
 ])
 if test "x$build_term" = "xyes"; then

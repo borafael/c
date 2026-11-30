@@ -30,62 +30,7 @@
 
 rt_renderer *rt_cpu_renderer_create_threads(int threads);
 
-#include "../tests/test_scenes.h"
-
-static uint32_t tex[128 * 128];
-
-/* Spheres, a textured BVH mesh and a bending skinned strip. */
-static scene *make_scene(void) {
-    scene *s = skinned_scene();
-    for (int i = 0; i < 128 * 128; i++) {
-        int x = i % 128, y = i / 128;
-        tex[i] = 0xFF000000u | (uint32_t)(((x ^ y) & 16) ? 0xE0C080 : 0x305070);
-    }
-    int ti = scene_add_texture(s, (scene_texture){tex, 128, 128});
-    scene_material tm = scene_material_default();
-    tm.tex_kind = SCENE_TEX_IMAGE;
-    tm.tex_index = ti;
-    tm.tex_scale = 2;
-    int tmat = scene_add_material(s, tm);
-    for (int i = 0; i < 30; i++) {
-        scene_material m = scene_material_default();
-        m.albedo = (scene_color){(uint8_t)(i * 37), (uint8_t)(255 - i * 5), (uint8_t)(i * 11)};
-        m.reflectivity = (i % 4 == 0) ? 0.5f : 0.0f;
-        float a = (float)i * 0.7f;
-        scene_add_sphere(s, (scene_sphere){
-            .center = {cosf(a) * (2.5f + i * 0.1f), 0.4f + (i % 5) * 0.4f, sinf(a) * (2.5f + i * 0.1f)},
-            .radius = 0.25f + (i % 3) * 0.12f,
-            .material = (i % 7 == 0) ? tmat : scene_add_material(s, m)});
-    }
-    enum { N = 24 };
-    scene_vertex *v = calloc((N + 1) * (N + 1), sizeof *v);
-    uint32_t *idx = calloc(N * N * 6, sizeof *idx);
-    for (int z = 0; z <= N; z++)
-        for (int x = 0; x <= N; x++) {
-            float fx = (float)x / N, fz = (float)z / N;
-            v[z * (N + 1) + x] = (scene_vertex){
-                .position = {-4 + 8 * fx, 0.05f + 0.3f * sinf(9 * fx) * cosf(7 * fz), -6 + 3 * fz},
-                .normal = {0, 1, 0}, .u = fx, .v = fz};
-        }
-    for (int z = 0; z < N; z++)
-        for (int x = 0; x < N; x++) {
-            uint32_t a = (uint32_t)(z * (N + 1) + x), b = a + 1, c = a + N + 1, d = c + 1;
-            uint32_t *t = idx + 6 * (z * N + x);
-            t[0] = a; t[1] = c; t[2] = b; t[3] = b; t[4] = c; t[5] = d;
-        }
-    scene_mesh mesh;
-    memset(&mesh, 0, sizeof mesh);
-    mesh.vertices = v;
-    mesh.vertex_count = (N + 1) * (N + 1);
-    mesh.indices = idx;
-    mesh.index_count = N * N * 6;
-    mesh.material_index = tmat;
-    mesh.skin_index = -1;
-    scene_mesh_compute_bounds(&mesh);
-    int mi = scene_add_mesh(s, mesh);
-    rt_mesh_build_bvh(&s->meshes[mi]);
-    return s;
-}
+#include "bench_scene.h"
 
 static void usage(void) {
     fprintf(stderr,
@@ -125,17 +70,14 @@ int main(int argc, char **argv) {
         g = (rt_gbuffer){calloc(n, 4), calloc(n, 4), calloc(n, 12)};
         if (verify) rg = (rt_gbuffer){calloc(n, 4), calloc(n, 4), calloc(n, 12)};
     }
-    scene *s = make_scene();
+    scene *s = bench_scene_create();
     scene_camera *cam = scene_camera_create((vector){0, 0, 0}, (vector){0, 0, 1});
     rt_viewport vp = {w, h, (float)M_PI / 3.0f};
 
     long long bad_total = 0;
     double ms_total = 0;
     for (int f = 0; f < frames; f++) {
-        float t = (float)f / 30.0f;
-        s->nodes[2].transform.rotation = (vector){0, 0, 0.8f * sinf(2 * t)};
-        vector eye = {7 * cosf(0.3f * t), 3.0f, 7 * sinf(0.3f * t)}, at = {0, 1, 0};
-        scene_camera_place(cam, eye, vector_normalize(vector_sub(at, eye)));
+        bench_scene_animate(s, cam, f);
 
         uint64_t t0 = net_time_us();
         rt_renderer_render(m, s, cam, &vp, px, want_gbuf ? &g : NULL);

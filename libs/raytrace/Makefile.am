@@ -36,7 +36,7 @@ endif
 if BUILD_CPU_BACKEND
 # Headless split-frame runs, for remote workers (see docker/remote-test.sh).
 noinst_PROGRAMS = tools/rtsplit
-tools_rtsplit_SOURCES = tools/rtsplit.c
+tools_rtsplit_SOURCES = tools/rtsplit.c tools/bench_scene.h
 tools_rtsplit_CFLAGS  = -I$(srcdir) -I$(top_srcdir)/libs/math \
                         -I$(top_srcdir)/libs/scene -I$(top_srcdir)/libs/net
 tools_rtsplit_LDADD   = libraytrace.la $(top_builddir)/libs/scene/libscene.la \

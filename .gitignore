@@ -179,3 +179,4 @@ libs/raytrace/remote/.dirstamp
 libs/raytrace/tools/rtsplit
 libs/raytrace/tools/.dirstamp
 apps/rtworker/rtworker
+apps/rtbench/rtbench
