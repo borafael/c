@@ -1488,7 +1488,10 @@ typedef struct {
 typedef struct {
     GLuint program;
     GLuint output_tex;
-    /* Readback scratch for bands (see read_texture_rows). */
+    /* Readback for bands (see read_texture_rows): a read framebuffer
+     * the texture is attached to, and scratch for rows that need
+     * converting (normals) or for the whole-texture fallback. */
+    GLuint read_fbo;
     void  *scratch;
     size_t scratch_size;
     int tex_w, tex_h;
@@ -2239,6 +2242,7 @@ static void opengl_destroy(rt_renderer *r) {
     opengl_backend_data *d = r->backend_data;
     if (d) {
         if (d->program)      glDeleteProgram(d->program);
+        if (d->read_fbo)     glDeleteFramebuffers(1, &d->read_fbo);
         if (d->output_tex)   glDeleteTextures(1, &d->output_tex);
         if (d->g_id_tex)     glDeleteTextures(1, &d->g_id_tex);
         if (d->g_depth_tex)  glDeleteTextures(1, &d->g_depth_tex);
@@ -2256,11 +2260,23 @@ static void opengl_destroy(rt_renderer *r) {
     free(r);
 }
 
+static int grow_scratch(opengl_backend_data *d, size_t need) {
+    if (d->scratch_size >= need) return 1;
+    void *grown = realloc(d->scratch, need);
+    if (!grown) return 0;
+    d->scratch = grown;
+    d->scratch_size = need;
+    return 1;
+}
+
 /* Read a whole texture back, or only rows [y0, y1) of it. glGetTexImage
- * has no sub-rectangle form before GL 4.5, so a band goes through a
- * scratch buffer. dst is the full-frame buffer; texel_size is bytes per
- * texel as returned; dst_texel_size is bytes per pixel in dst (they
- * differ only for normals, rgba32f on the GPU and xyz floats on the host). */
+ * has no sub-rectangle form before GL 4.5, so a band attaches the texture
+ * to a read framebuffer and takes just its rows with glReadPixels (row 0
+ * of the texture is row 0 of the frame either way). If that fails it
+ * reads the whole texture and copies the rows out. dst is the full-frame
+ * buffer; texel_size is bytes per texel as returned; dst_texel_size is
+ * bytes per pixel in dst (they differ only for normals, rgba32f on the
+ * GPU and xyz floats on the host). */
 static void read_texture_rows(opengl_backend_data *d, GLuint tex, GLenum format,
                               GLenum type, size_t texel_size, int w, int h,
                               int y0, int y1, void *dst, size_t dst_texel_size) {
@@ -2270,17 +2286,38 @@ static void read_texture_rows(opengl_backend_data *d, GLuint tex, GLenum format,
         glGetTexImage(GL_TEXTURE_2D, 0, format, type, dst);
         return;
     }
-    size_t need = (size_t)w * (size_t)h * texel_size;
-    if (d->scratch_size < need) {
-        void *grown = realloc(d->scratch, need);
-        if (!grown) return;
-        d->scratch = grown;
-        d->scratch_size = need;
+    uint8_t *out = dst;
+    size_t rows = (size_t)(y1 - y0), first = (size_t)y0 * (size_t)w;
+    int direct = texel_size == dst_texel_size;
+
+    if (direct || grow_scratch(d, rows * (size_t)w * texel_size)) {
+        void *target = direct ? out + first * texel_size : d->scratch;
+        while (glGetError() != GL_NO_ERROR) {}
+        GLint prev = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev);
+        if (!d->read_fbo) glGenFramebuffers(1, &d->read_fbo);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, d->read_fbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, tex, 0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glReadPixels(0, y0, w, y1 - y0, format, type, target);
+        int ok = glGetError() == GL_NO_ERROR;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev);
+        if (ok) {
+            if (!direct) {
+                const uint8_t *src = d->scratch;
+                for (size_t i = 0; i < rows * (size_t)w; i++)
+                    memcpy(out + (first + i) * dst_texel_size, src + i * texel_size,
+                           dst_texel_size);
+            }
+            return;
+        }
     }
+
+    if (!grow_scratch(d, (size_t)w * (size_t)h * texel_size)) return;
     glGetTexImage(GL_TEXTURE_2D, 0, format, type, d->scratch);
     const uint8_t *src = d->scratch;
-    uint8_t *out = dst;
-    if (texel_size == dst_texel_size) {
+    if (direct) {
         size_t row = (size_t)w * texel_size;
         memcpy(out + (size_t)y0 * row, src + (size_t)y0 * row, (size_t)(y1 - y0) * row);
     } else {
