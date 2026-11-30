@@ -6,13 +6,14 @@
  *   rtbench                              # 720p, 1080p, 1440p
  *   rtbench --sizes 1920x1080 --frames 300
  *   rtbench --spec cpu,opengl,remote:auto # add a config of your own
+ *   rtbench --spec cpu:16,opengl         # split with fewer CPU threads
  *   rtbench --save out/                  # also write each config's image
  *
  * For each size and config it renders --warmup frames (shader compile,
  * uploads, the split settling) and then times --frames frames of the
  * animated scene tools/rtsplit uses, printing the median and 95th
  * percentile frame time and, for split configs, each device's share of
- * the rows. It also checks the GPU and split images against the CPU one:
+ * the rows and its average time for them. It also checks the GPU and split images against the CPU one:
  * CPU and GPU floating point differ slightly, so a small fraction of
  * pixels may differ; a large one means something is wrong.
  *
@@ -233,7 +234,7 @@ int main(int argc, char **argv) {
 
         for (int c = 0; c < ncfg; c++) {
             img[c] = calloc(n, 4);
-            double share_rows[RT_MULTI_WORKERS_MAX] = {0};
+            double share_rows[RT_MULTI_WORKERS_MAX] = {0}, worker_ms[RT_MULTI_WORKERS_MAX] = {0};
             rt_multi_stats st = {0};
             for (int f = 0; f < warmup + frames; f++) {
                 bench_scene_animate(s, cam, f);
@@ -243,16 +244,18 @@ int main(int argc, char **argv) {
                 if (f < warmup) continue;
                 times[f - warmup] = ms;
                 if (cfg[c].split && rt_multi_get_stats(cfg[c].r, &st) == 0)
-                    for (int k = 0; k < st.workers; k++)
+                    for (int k = 0; k < st.workers; k++) {
                         share_rows[k] += st.w[k].y1 - st.w[k].y0;
+                        worker_ms[k] += st.w[k].ms;
+                    }
             }
             qsort(times, (size_t)frames, sizeof *times, cmp_double);
             double med = times[frames / 2], p95 = times[(frames * 95) / 100 < frames ? (frames * 95) / 100 : frames - 1];
             best_ms[si][c] = med;
             printf("  %-22s %6.1f ms %6.1f ms %7.1f  ", cfg[c].name, med, p95, 1000.0 / med);
             for (int k = 0; cfg[c].split && k < st.workers; k++)
-                printf("%s %s %.0f%%", k ? " /" : "", st.w[k].name,
-                       100.0 * share_rows[k] / ((double)frames * h));
+                printf("%s %s %.0f%% %.1f ms", k ? " /" : "", st.w[k].name,
+                       100.0 * share_rows[k] / ((double)frames * h), worker_ms[k] / frames);
             printf("\n");
             fflush(stdout);
         }
