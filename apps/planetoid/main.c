@@ -1,13 +1,18 @@
 /* Planetoid: a first-person game on little planets.
  *
- * Milestone 1: walk and jump on one small planet. "Up" is wherever the
- * planet's centre isn't; the camera turns with the ground under you, and
- * walking straight ahead takes you round a great circle and home again.
- * A beacon glows on the far side. Other planets hang in the sky, out of
- * reach until transfers exist. Design notes: docs/ideas/planetoid/.
+ * Walk a little planet and jump to the next. "Up" is wherever your
+ * planet's centre isn't; walking straight ahead takes you round a great
+ * circle and home again. Hold the right mouse button to charge a launch
+ * (the dotted arc shows where you'll come down: green on another planet,
+ * amber back home), release to fly, or SPACE / Q to think again. Inside another planet's capture shell
+ * (the faint ring around it) it takes you once it pulls harder than yours,
+ * and the view turns to its up. SPACE in the air: one burst along the
+ * view. Design notes: docs/ideas/planetoid/.
  *
  * Controls
- *   WASD move   mouse look (arrows fallback)   SPACE jump   SHIFT sprint
+ *   WASD move   mouse look (arrows fallback)   SPACE hop / air burst
+ *   hold RMB or E: charge a launch, release to go; SPACE or Q cancels it
+ *   SHIFT sprint
  *   ESC release mouse (again: quit)   click / M capture mouse   R restart
  *   V cycle render resolution (- / = step)   B bloom   F3 debug readout
  *   TAB CPU/OpenGL   F11 fullscreen
@@ -15,7 +20,8 @@
  * Where things live:
  *   main.c      command line, then hands off to app or headless
  *   app.c       window, display, input, main loop
- *   world.c     planets, props, the player walking on a sphere (tested)
+ *   world.c     planets, props, the player: walking, launches, handoffs,
+ *               arc prediction and launch planning (tested)
  *   render.c    sky, scene building, post effects, HUD
  *   headless.c  --shot / --bench
  *   hud.c       HUD font + shapes (copy of Ricochet's) */
@@ -35,13 +41,14 @@ static void usage(const char *argv0) {
     printf("  --seed N           World seed (prop layout)\n");
     printf("  --shot FILE.ppm    Headless: walk a scripted route, render one frame\n");
     printf("  --sim SECONDS      ... for this long first (default 4)\n");
+    printf("  --script NAME      ... walk (default) or hop: launch to the next planet\n");
     printf("  --size WxH         ... at this size (default 640x400)\n");
     printf("  --bench N          Headless: time N CPU renders of the spawn view\n");
 }
 
 int main(int argc, char **argv) {
     app_config cfg = {RT_BACKEND_OPENGL, 0};
-    const char *shot = NULL;
+    const char *shot = NULL, *script = "walk";
     float sim = 4.0f;
     int width = 640, height = 400, bench = 0;
     unsigned seed = 1;
@@ -53,6 +60,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--seed") && more) seed = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(a, "--shot") && more) shot = argv[++i];
         else if (!strcmp(a, "--sim") && more) sim = strtof(argv[++i], NULL);
+        else if (!strcmp(a, "--script") && more) script = argv[++i];
         else if (!strcmp(a, "--bench") && more) bench = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && more) {
             if (sscanf(argv[++i], "%dx%d", &width, &height) != 2 || width < 8 || height < 8) {
@@ -71,7 +79,13 @@ int main(int argc, char **argv) {
 
     static world w;
     world_init(&w, seed);
-    if (shot) return run_shot(&w, shot, sim, width, height);
+    if (shot) {
+        if (strcmp(script, "walk") && strcmp(script, "hop")) {
+            fprintf(stderr, "--script wants walk or hop\n");
+            return 2;
+        }
+        return run_shot(&w, shot, script, sim, width, height);
+    }
     if (bench > 0) return run_bench(&w, width, height, bench);
     return app_run(&w, &cfg);
 }

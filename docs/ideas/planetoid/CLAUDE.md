@@ -1,6 +1,6 @@
 # planetoid — resume context
 
-**Status:** prototype in `apps/planetoid/`. Milestone 1 (walk and jump on one planet) done 2026-11-29; milestone 2 (transfers) next. Builds on `libs/raytrace` and `libs/scene` (`scene_camera_place_up` was added for it); `libs/physics` isn't used yet.
+**Status:** prototype in `apps/planetoid/`. Milestone 1 (walk and jump on one planet) and milestone 2 (launches and transfers between planets) done 2026-11-29; milestone 3 (gravity sources in `libs/physics`, the gun) next. Builds on `libs/raytrace` and `libs/scene` (`scene_camera_place_up` was added for it); `libs/physics` isn't used yet.
 
 **Brainstormed:** 2026-11-28. Came out of liking how Ricochet was going and asking: what if the arena were little planets you jump between, each holding you with its own gravity?
 
@@ -28,7 +28,17 @@
 - **Parallel transport works.** The heading rotates by the smallest rotation taking the old up to the new one, every substep (1/240 s). A full lap comes home facing the same way, poles are ordinary, and the ground error stays 0 (tests in `apps/planetoid/tests/check_world.c`).
 - **Running jumps float.** On the 14 m home planet (g 12, jump 7 m/s) a standing jump lasts ~1.2 s, but a running one ~1.8 s: at 5 m/s the ground curves away under you (v²/R ≈ 1.8 m/s²), and gravity is ~27% weaker at the 2.4 m peak. That suits little planets, but it matters for tuning planet size against walk speed.
 - **The planet leaves the screen at the top of a jump.** At 4.5 m eye height over r = 14, the horizon sits ~41° below level, outside the vertical FOV. Possible fixes if it feels bad: a wider FOV, a slight automatic pitch-down while airborne, or a planet-relative HUD marker.
-- **Cost:** 37 spheres + 35 cones + 4 tori run at ~14 ms/frame on the CPU tracer at 384×240 (M-series Mac).
+- **Cost (then):** 37 spheres + 35 cones + 4 tori ran at ~14 ms/frame on the CPU tracer at 384×240 (M-series Mac).
+
+## Learned in milestone 2
+
+- **Launch speed has to stay well under escape speed.** At 0.95x escape a full launch from home rose 45 m and stayed up ~15 s; on a 3 m planet, a minute. Capped at 0.8x (and 14 m/s), flights between the current planets take 2-3 s.
+- **The view frame is two motions, not one.** Riding along with the ground (heading and pitch carried with the surface) plus closing any leftover mismatch after a handoff at a limited rate with the look fixed in the world. A mode switch between the two at a threshold gave a 3-degree jump in one frame; doing both every step removed it. Turning about the eye (moving the feet) keeps the camera from swinging 3 m.
+- **Heavy home, late capture.** Home has ~5x the mass of FROST, so with the 1.25x margin FROST only takes over ~4 m above its surface, ~0.2 s before landing; the camera's turn finishes on the ground. Feel it before changing anything; options are a smaller margin, mass-weighted shells, or capturing early when the predicted landing is on that planet.
+- **Robust launches.** The planner picks the hit with the most hits around it in the (charge, pitch) grid. The first hit found was usually a graze that missed under tiny float differences.
+- **Spheres only, for now.** Planets, props and markers are all spheres; matte; cheap checker / stripe textures (Voronoi CELLS / CRACKS were costly); no rings, cones, tori or reflections. Capture shells moved from 3D tori to 2D HUD circles (projected exactly as the tracer does), which cost no rays. Frame time went from 24 to 12 ms at 384x240 on the CPU. Bring detail back once milestones need it.
+- **The sky is fixed to the world** (equirectangular lookup by ray direction), but on a 14 m planet walking turns you ~20 degrees a second, so the stars sweep past: a strong "tiny world" cue. Stars are single texels sampled nearest, so they shimmer a little when turning.
+- **Bug found:** the beacon's blocking column was infinite downward, so the spawn point (the antipode of home's beacon) got shoved 0.8 m on frame one. Fixed, with a regression test.
 
 ## Technical notes to remember
 
@@ -43,7 +53,7 @@
 1. Re-read this file and `README.md`.
 2. Re-read `apps/ricochet/game.h`, `game.c` (player movement, shooting, pickup) and `libs/physics/physics.h`.
 3. ~~**Milestone 1**~~ (done): walk and jump on **one** planet. Local frame, arbitrary-up camera, collision with the planet sphere. Question: does walking a sphere in first person feel good, without drift or nausea?
-4. **Milestone 2**: two planets with the handoff rule, capture halo, arc preview and an air burst. Question: are transfers readable and fun?
+4. ~~**Milestone 2**~~ (done): two planets with the handoff rule, capture halo, arc preview and an air burst. Question: are transfers readable and fun?
 5. **Milestone 3**: gravity sources in `libs/physics`. The gun with balls under planet gravity, plus ammo pickup. Question: do the curved shots feel like a feature or like noise?
 6. **Milestone 4**: rollers on planets, then a turret. Waves like Ricochet's.
 7. **Milestone 5**: planets in the `.lvl` file; ground or mother-planet stage; void.

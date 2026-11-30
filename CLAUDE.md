@@ -152,18 +152,29 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   tentacles + per-frame eye textures that track
 │   │                     #   the camera. Azathoth lenses via a black hole
 │   │                     #   (heavy — L toggles).
-│   └── planetoid/        # FPS on little planets (docs/ideas/planetoid/), milestone 1:
-│                         #   walk and jump on one sphere. Up = away from the
-│                         #   planet's centre; the heading is parallel-transported
-│                         #   each substep so straight ahead is a great circle (no
-│                         #   drift, nothing uses world +Y). Camera via
-│                         #   scene_camera_place_up. Boulders / beacon block (slide
-│                         #   along the ground), crystals decorate; other planets are
-│                         #   scenery until transfers. world.c is pure + CHECK-tested
-│                         #   (tests/check_world.c); app.c window/input; render.c
-│                         #   procedural star sky + scene + HUD (F3 debug readout);
-│                         #   headless.c --shot (scripted walk, prints ground error)
-│                         #   and --bench N.
+│   └── planetoid/        # FPS on little planets (docs/ideas/planetoid/), milestones 1-2:
+│                         #   walk a sphere and launch between planets. Up = away
+│                         #   from the owner planet's centre; heading parallel-
+│                         #   transported so straight ahead is a great circle.
+│                         #   Sticky ownership: only the owner pulls; in the air
+│                         #   another planet takes over inside its capture shell
+│                         #   (2.2 r) when it pulls 1.25x harder; landing also
+│                         #   takes over. The view frame rides along with the
+│                         #   ground and closes any leftover (after a handoff)
+│                         #   at a limited rate, look fixed, turning about the
+│                         #   eye. SPACE hop / one air burst; hold RMB or E to
+│                         #   charge a launch (capped at 0.8x escape speed;
+│                         #   SPACE or Q cancels), dotted arc = world_predict
+│                         #   (the real sim run ahead). Scene is spheres only
+│                         #   for now (matte, checker / stripe textures, no
+│                         #   tori, cones, reflections: ~12 ms CPU at 384x240);
+│                         #   capture shells are 2D HUD circles projected like
+│                         #   the tracer projects (vertical FOV).
+│                         #   world_plan_launch grid-searches a robust launch to
+│                         #   a planet (tests, --script hop). world.c is pure +
+│                         #   CHECK-tested (tests/check_world.c); app.c window /
+│                         #   input; render.c star sky, scene, HUD (F3 debug);
+│                         #   headless.c --shot [--script walk|hop] and --bench N.
 ├── scripts/              # build-windows.sh (MinGW cross-compile, all apps), Blender sprite tools
 └── docs/                 # slice-sprite-guide.md, ideas/, plans/, superpowers/
 ```
@@ -226,7 +237,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
-./apps/planetoid/planetoid               # Walk a little planet (WASD + mouse, SPACE jump, SHIFT sprint, F3 debug, V res, B bloom, R restart, ESC mouse/quit; --shot out.ppm [--sim S] [--size WxH], --bench N)
+./apps/planetoid/planetoid               # Little planets (WASD + mouse, SPACE hop / air burst, hold RMB or E to charge a launch (SPACE or Q cancels), SHIFT sprint, F3 debug, V res, B bloom, R restart, ESC mouse/quit; --shot out.ppm [--script walk|hop] [--sim S] [--size WxH], --bench N)
 ./apps/lowspec/lowspec --threads 1       # Headless CPU-raytrace bench (no SDL); --res, --interlace, --out
 ```
 

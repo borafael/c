@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
@@ -22,7 +23,7 @@ static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
  * every 2 s, glancing up and down. (A running jump on the home planet
  * stays up ~1.8 s: the ground curves away under you and gravity weakens
  * with height, so it floats longer than a standing one.) */
-static input script(int frame) {
+static input walk_script(int frame) {
     float t = (float)frame / 60.0f;
     input in = {0};
     in.move_f = 1.0f;
@@ -32,7 +33,32 @@ static input script(int frame) {
     return in;
 }
 
-int run_shot(world *w, const char *path, float sim_seconds, int width, int height) {
+/* The hop script: idle, then aim and charge the planned launch, then let
+ * go and fly hands off. */
+typedef struct { int planned, ok, hold; float yaw, pitch, charge; } hop_state;
+
+static input hop_script(world *w, int frame, hop_state *h) {
+    input in = {0};
+    const int start = 30;
+    if (frame < start) return in;
+    if (!h->planned) {
+        h->planned = 1;
+        h->ok = world_plan_launch(w, 1, &h->yaw, &h->pitch, &h->charge);
+        h->hold = (int)(h->charge * 60.0f + 0.5f);
+        if (h->ok) fprintf(stderr, "plan: turn %.2f rad, pitch %.2f, charge %.1f s\n",
+                           h->yaw, h->pitch, h->charge);
+        else fprintf(stderr, "plan: no launch found\n");
+        in.look_dx = h->yaw;
+        in.look_dy = h->pitch - w->pl.pitch;
+    }
+    in.launch = h->ok && frame < start + h->hold;
+    return in;
+}
+
+int run_shot(world *w, const char *path, const char *script, float sim_seconds,
+             int width, int height) {
+    int hop = !strcmp(script, "hop");
+    hop_state hs = {0};
     rt_renderer *rnd = rt_renderer_create(RT_BACKEND_CPU);
     if (!rnd) { fprintf(stderr, "CPU renderer unavailable\n"); return 1; }
     render_init();
@@ -45,7 +71,7 @@ int run_shot(world *w, const char *path, float sim_seconds, int width, int heigh
     float walked = 0.0f, worst = 0.0f;
     for (int f = 0; f < (int)(sim_seconds / dt); f++) {
         vector before = w->pl.p;
-        input in = script(f);
+        input in = hop ? hop_script(w, f, &hs) : walk_script(f);
         world_update(w, &in, dt);
         walked += vector_magnitude(vector_sub(w->pl.p, before));
         if (w->pl.grounded && fabsf(player_altitude(w)) > worst) worst = fabsf(player_altitude(w));
@@ -62,8 +88,9 @@ int run_shot(world *w, const char *path, float sim_seconds, int width, int heigh
                     "%s, worst ground error %.5f m\n",
             sim_seconds, walked, arc * 57.2958f, w->pl.jumps, w->pl.landings,
             w->pl.grounded ? "grounded" : "in the air", worst);
-    fprintf(stderr, "up %.3f %.3f %.3f  |fwd| %.6f  fwd.up %.6f\n", up.x, up.y, up.z,
-            vector_magnitude(w->pl.fwd), vector_dot(w->pl.fwd, up));
+    fprintf(stderr, "on %s, launches %d, handoffs %d, bursts %d, lost %d; view vs up %.1f deg\n",
+            w->planets[w->pl.owner].name, w->pl.launches, w->pl.handoffs, w->pl.bursts, w->pl.lost,
+            acosf(fminf(1.0f, vector_dot(player_view_up(w), up))) * 57.2958f);
     fprintf(stderr, "-> %s\n", path);
 
     free(px);

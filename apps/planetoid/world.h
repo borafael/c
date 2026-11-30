@@ -1,20 +1,38 @@
 #ifndef PLANETOID_WORLD_H
 #define PLANETOID_WORLD_H
 /* Planetoid's world: planets, props on them and the player who walks
- * them. Pure simulation: no SDL, no rendering, so it runs headless and in
- * the unit tests (tests/check_world.c).
+ * them and jumps between them. Pure simulation: no SDL, no rendering, so
+ * it runs headless and in the unit tests (tests/check_world.c).
  *
- * Walking on a sphere: the player has no fixed "up". Up is always the
- * direction from the planet's centre to the feet, and the heading (`fwd`)
- * is a unit vector in the tangent plane under them. Each step, after the
- * feet move, the heading is carried over to the new tangent plane by the
- * smallest rotation that takes the old up to the new one (parallel
- * transport), so walking straight ahead follows a great circle and the
- * heading never drifts. Mouse look turns the heading about up (yaw) and
- * tilts the view toward up (pitch). Nothing here ever refers to world +Y.
+ * Walking on a sphere: the player has no fixed "up". The physical up is
+ * the direction from the owner planet's centre to the feet; the heading
+ * (`fwd`) is a unit vector in the tangent plane. Each step, after the feet
+ * move, the heading is carried to the new tangent plane by the smallest
+ * rotation taking the old up to the new one (parallel transport), so
+ * walking straight ahead follows a great circle and the heading never
+ * drifts. Nothing here refers to world +Y.
  *
- * Milestone 1: one planet holds you (pl.owner, always the home planet);
- * the others hang in the sky as scenery until transfers exist. */
+ * Which planet holds you (sticky ownership): the player always belongs to
+ * one planet (pl.owner) and only that planet pulls them. Standing on it,
+ * that never changes. In the air another planet takes over only when the
+ * player is inside its capture shell (CAPTURE_K x its radius) AND its pull
+ * beats the owner's by HANDOFF_MARGIN; the margin is hysteresis, so the
+ * handoff can't flicker at the boundary. Touching any planet also makes it
+ * the owner. Outside every shell you keep the planet you had.
+ *
+ * The view frame (pl.up_frame) follows the physical up. Normally it IS
+ * the physical up (walking, hopping). After a handoff the new up can point
+ * almost the opposite way; then the frame turns toward it over a fraction
+ * of a second, about the eye, keeping the look direction fixed in the
+ * world: a planet that was above you ends up below you, still in view.
+ *
+ * Getting off a planet: SPACE hops straight up; holding the launch button
+ * charges a launch along the view (lofted), released to fly; SPACE or the
+ * cancel key while charging drops it (then the launch button has to be
+ * let go before it charges again). A launch is
+ * capped below the planet's escape speed, so it always comes back down
+ * unless another planet catches you. One air burst per flight nudges you
+ * along the view. */
 
 #include "vector.h"
 #include <stdint.h>
@@ -26,13 +44,32 @@
 #define SPRINT_SPEED  8.0f
 #define GROUND_ACCEL  40.0f   /* m/s^2 toward the wanted walking velocity */
 #define AIR_ACCEL     4.0f    /* a little steering in the air */
-#define JUMP_SPEED    7.0f    /* m/s straight up off the surface */
+#define JUMP_SPEED    7.0f    /* hop: m/s straight up off the surface */
 #define PITCH_LIMIT   1.40f
 #define MAX_SUBSTEP   (1.0f / 240.0f)
 
+/* Launch: hold to charge, release to fly along the view. */
+#define LAUNCH_MIN     9.0f   /* m/s for a quick tap of the launch button ... */
+#define LAUNCH_MAX     14.0f  /* ... and at full charge */
+#define LAUNCH_CHARGE  1.0f   /* seconds from nothing to full */
+#define LAUNCH_LOFT    0.45f  /* added to the view's up part: an arc */
+#define LAUNCH_MIN_UP  0.30f  /* a launch always leaves at least this steeply */
+#define ESCAPE_CAP     0.80f  /* launch speed <= this x the planet's escape speed: near
+                               * escape a launch hangs in the sky for a minute */
+#define CHARGE_MOVE    0.25f  /* walking speed while charging */
+#define BURST_SPEED    5.0f   /* the one mid-air nudge, along the view */
+#define LOST_TIME      20.0f  /* seconds adrift before you're brought home */
+
+/* Planets holding you */
+#define CAPTURE_K      2.2f   /* capture shell radius / planet radius */
+#define HANDOFF_MARGIN 1.25f  /* a new planet must pull this much harder */
+#define ALIGN_SNAP     0.002f /* rad: a leftover this small just snaps */
+#define ALIGN_MIN_RATE 1.5f   /* the frame turns at (min + k x angle) rad/s: */
+#define ALIGN_K        8.0f   /*   180 degrees in about a third of a second */
+
 /* World */
 #define MAX_PLANETS   8
-#define MAX_PROPS     96
+#define MAX_PROPS     256
 
 typedef enum { LOOK_ROCK, LOOK_GAS, LOOK_ICE, LOOK_MOSS } planet_look;
 
@@ -41,7 +78,9 @@ typedef struct {
     float  r;           /* radius */
     float  g;           /* gravity at the surface (m/s^2), falls off as 1/d^2 */
     planet_look look;
-    int    ring;        /* draw a ring around it (scenery) */
+    int    ring;        /* has rings (not drawn while the scene is spheres only) */
+    float  capture;     /* capture shell radius; 0 = scenery (unreachable) */
+    const char *name;
 } planet;
 
 typedef enum { PROP_BOULDER, PROP_CRYSTAL, PROP_BEACON } prop_kind;
@@ -60,18 +99,27 @@ typedef struct {
 typedef struct {
     vector p;           /* feet */
     vector v;
-    vector fwd;         /* heading: unit, tangent to the surface under p */
+    vector fwd;         /* heading: unit, perpendicular to up_frame */
+    vector up_frame;    /* the view's up: the physical up, or turning toward it */
     float  pitch;
     int    owner;       /* the planet that holds you */
     int    grounded;
     float  air_t;       /* seconds since leaving the ground */
-    int    jumps, landings;
+    int    charging;    /* holding the launch button on the ground */
+    float  charge;      /* seconds held */
+    int    burst;       /* the mid-air burst is still available */
+    int    prev_launch; /* launch button state last update */
+    int    launch_block;/* cancelled: ignore the button until it's released */
+    float  captured_t;  /* seconds since the last handoff (for the HUD) */
+    int    jumps, launches, landings, handoffs, bursts, lost, cancels;
 } player;
 
 typedef struct {
     float move_f, move_s;   /* -1..1 */
     float look_dx, look_dy; /* radians this frame: right / up positive */
-    int   jump;             /* pressed this frame */
+    int   jump;             /* pressed this frame: hop, or the air burst */
+    int   launch;           /* held: charge a launch; released: go */
+    int   cancel;           /* pressed this frame: drop the charge (SPACE does too) */
     int   sprint;
 } input;
 
@@ -84,27 +132,45 @@ typedef struct {
     float   t;
 } world;
 
-/* The milestone-1 world: a small home planet with boulders, crystals and
- * a beacon, and a few big planets in the sky. Deterministic per seed. */
+/* The world: a small home planet with a beacon on its far side, an icy
+ * moon and a rusty planet within launch range, and a ringed gas giant
+ * and a far rock in the sky. Deterministic per seed. */
 void world_init(world *w, uint32_t seed);
 
 /* A world with just one bare planet and the player standing on it (feet
- * at c + up * r, heading fwd): for tests. */
+ * at c + up * r, heading fwd): for tests. Add more with world_add_planet. */
 void world_init_bare(world *w, vector c, float r, float g, vector up, vector fwd);
+int  world_add_planet(world *w, vector c, float r, float g);
 
 void world_update(world *w, const input *in, float dt);
 
-/* Unit "up" at the player's feet: away from the owner's centre. */
+/* Unit physical up at the player's feet: away from the owner's centre. */
 vector player_up(const world *w);
-/* Eye position and view: forward (heading tilted by pitch) and the
- * camera's up hint. */
+/* The view: eye position, look direction and the camera's up hint. */
 vector player_eye(const world *w);
 vector player_look(const world *w);
+vector player_view_up(const world *w);
 /* Height of the feet above the owner's surface. */
 float  player_altitude(const world *w);
 
-/* Gravity of planet i at point x (vector toward its centre). */
+/* Gravity of a planet at point x (vector toward its centre). */
 vector planet_gravity(const planet *pl, vector x);
+
+/* What a launch with `charge` seconds held would do from here, now:
+ * its speed (capped by the owner's escape speed) and velocity. */
+float  launch_speed(const world *w, float charge);
+vector launch_velocity(const world *w, float charge);
+
+/* Fly that launch ahead (no steering, no burst) and record the feet every
+ * dt into pts (at most max). Returns the count; *landed = the planet it
+ * comes down on, or -1 if still flying when the points ran out. */
+int world_predict(const world *w, float charge, float dt, vector *pts, int max, int *landed);
+
+/* Search for a launch from where the player stands that lands on planet
+ * `target`: how far to turn (yaw, radians, right positive), which pitch,
+ * how much charge. Returns 1 if one was found. For the headless script,
+ * the tests and (later) the bot. */
+int world_plan_launch(const world *w, int target, float *yaw, float *pitch, float *charge);
 
 /* Rotate v about the unit axis k by angle a (Rodrigues). */
 vector vec_rotate(vector v, vector k, float a);

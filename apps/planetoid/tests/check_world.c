@@ -5,6 +5,7 @@
 #include <check.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "world.h"
 
@@ -16,9 +17,19 @@ static float radius_error(const world *w) {
 
 /* The heading is a unit vector in the tangent plane. */
 static void assert_frame(const world *w) {
-    vector up = player_up(w);
+    vector up = player_view_up(w);
     ck_assert_float_eq_tol(vector_magnitude(w->pl.fwd), 1.0f, 1e-4f);
     ck_assert_float_eq_tol(vector_dot(w->pl.fwd, up), 0.0f, 1e-4f);
+    ck_assert(isfinite(w->pl.p.x) && isfinite(w->pl.p.y) && isfinite(w->pl.p.z));
+}
+
+/* The view frame is orthonormal (during a turn it differs from the
+ * physical up). */
+static void assert_frame_view(const world *w) {
+    vector U = player_view_up(w);
+    ck_assert_float_eq_tol(vector_magnitude(U), 1.0f, 1e-4f);
+    ck_assert_float_eq_tol(vector_magnitude(w->pl.fwd), 1.0f, 1e-4f);
+    ck_assert_float_eq_tol(vector_dot(w->pl.fwd, U), 0.0f, 1e-4f);
     ck_assert(isfinite(w->pl.p.x) && isfinite(w->pl.p.y) && isfinite(w->pl.p.z));
 }
 
@@ -209,6 +220,19 @@ START_TEST(test_boulder_blocks)
 }
 END_TEST
 
+/* A beacon blocks only along its own length: standing at the antipode
+ * of one (or anywhere beyond its ends) doesn't push you. Regression: the
+ * column used to be infinite downward, shoving the spawn point 0.8 m. */
+START_TEST(test_beacon_is_finite)
+{
+    world w;
+    world_init(&w, 1);
+    vector p0 = w.pl.p;
+    run(&w, (input){0}, 0.5f);
+    ck_assert_float_le(vector_magnitude(vector_sub(w.pl.p, p0)), 1e-4f);
+}
+END_TEST
+
 /* A long random walk: frame stays sane, feet stay on the ground. */
 START_TEST(test_random_walk)
 {
@@ -225,6 +249,9 @@ START_TEST(test_random_walk)
         };
         world_update(&w, &in, DT);
         assert_frame(&w);
+        /* No other planet ever takes over here, so the view is level. */
+        if (w.pl.owner == 0)
+            ck_assert_float_ge(vector_dot(player_view_up(&w), player_up(&w)), 0.9999f);
         if (w.pl.grounded && radius_error(&w) > max_err) max_err = radius_error(&w);
     }
     ck_assert_float_le(max_err, 1e-3f);
@@ -248,11 +275,214 @@ END_TEST
 
 START_TEST(test_gravity_falloff)
 {
-    planet p = {{0, 0, 0}, 10.0f, 12.0f, LOOK_ROCK, 0};
+    planet p = {.c = {0, 0, 0}, .r = 10.0f, .g = 12.0f};
     vector g1 = planet_gravity(&p, (vector){10, 0, 0});
     vector g2 = planet_gravity(&p, (vector){20, 0, 0});
     ck_assert_float_eq_tol(g1.x, -12.0f, 1e-4f);
     ck_assert_float_eq_tol(g2.x, -3.0f, 1e-4f);
+}
+END_TEST
+
+/* ------------------------------------------------------------ Transfers */
+
+/* Turn and tilt to (yaw, pitch), hold the launch button for `charge`
+ * seconds, release. Afterwards no input. Records the worst frame-to-frame
+ * change of the look direction and of the eye position from the release
+ * on, and returns the frames until landing (or -1). */
+typedef struct { float max_look_step, max_eye_step; vector landed_at; } flight;
+
+static int fly(world *w, float yaw, float pitch, float charge, flight *f) {
+    input in = {.launch = 1, .look_dx = yaw, .look_dy = pitch - w->pl.pitch};
+    int hold = (int)(charge / DT + 0.5f);
+    for (int i = 0; i < hold; i++) {
+        world_update(w, &in, DT);
+        in.look_dx = in.look_dy = 0.0f;
+    }
+    input none = {0};
+    world_update(w, &none, DT);   /* release: launch */
+    memset(f, 0, sizeof *f);
+    vector look = player_look(w), eye = player_eye(w);
+    for (int i = 1; i < 60 * 15; i++) {
+        world_update(w, &none, DT);
+        assert_frame_view(w);
+        vector l2 = player_look(w), e2 = player_eye(w);
+        float da = acosf(fminf(1.0f, vector_dot(look, l2)));
+        float de = vector_magnitude(vector_sub(e2, eye));
+        if (da > f->max_look_step) f->max_look_step = da;
+        if (de > f->max_eye_step) f->max_eye_step = de;
+        look = l2;
+        eye = e2;
+        if (w->pl.grounded) { f->landed_at = w->pl.p; return i; }
+    }
+    return -1;
+}
+
+/* Two planets a launch apart: plan, fly, land on the other one. The
+ * owner changes exactly once, the view turns smoothly (no snaps of the
+ * look or the eye), and settles on the new planet's up. */
+START_TEST(test_transfer)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 10.0f, 12.0f, (vector){0, 1, 0}, (vector){0, 0, 1});
+    int b = world_add_planet(&w, (vector){0, 26, 18}, 6.0f, 9.0f);
+    float yaw, pitch, charge;
+    ck_assert(world_plan_launch(&w, b, &yaw, &pitch, &charge));
+    flight f;
+    ck_assert_int_ge(fly(&w, yaw, pitch, charge, &f), 0);
+    ck_assert_int_eq(w.pl.owner, b);
+    ck_assert_int_eq(w.pl.handoffs, 1);
+    ck_assert_int_eq(w.pl.launches, 1);
+    ck_assert_float_eq_tol(player_altitude(&w), 0.0f, 1e-4f);
+    /* The frame turns ~180 degrees, but never more than this per frame. */
+    ck_assert_float_le(f.max_look_step, 0.02f);
+    /* The eye moves no faster than the launch could carry it. */
+    ck_assert_float_le(f.max_eye_step, LAUNCH_MAX * DT * 1.2f);
+    run(&w, (input){0}, 1.0f);
+    ck_assert_float_ge(vector_dot(player_view_up(&w), player_up(&w)), 0.99999f);
+}
+END_TEST
+
+/* Standing on a planet never hands you over, even inside a stronger
+ * planet's shell; the moment you're in the air it does, once. */
+START_TEST(test_sticky_on_ground)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 10.0f, 2.0f, (vector){0, 1, 0}, (vector){0, 0, 1});
+    int b = world_add_planet(&w, (vector){0, 25, 0}, 10.0f, 20.0f);
+    run(&w, (input){0}, 2.0f);
+    ck_assert_int_eq(w.pl.owner, 0);
+    ck_assert_int_eq(w.pl.handoffs, 0);
+    input hop = {.jump = 1};
+    world_update(&w, &hop, DT);
+    run(&w, (input){0}, 4.0f);
+    ck_assert_int_eq(w.pl.owner, b);
+    ck_assert_int_eq(w.pl.handoffs, 1);
+    ck_assert(w.pl.grounded);
+}
+END_TEST
+
+/* With no other planet around, the hardest launch comes back down. */
+START_TEST(test_failed_launch_comes_home)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 14.0f, 12.0f, (vector){1, 0, 0}, (vector){0, 1, 0});
+    flight f;
+    int frames = fly(&w, 0.0f, 1.2f, 2.0f, &f);
+    ck_assert_int_ge(frames, 0);
+    ck_assert_int_eq(w.pl.owner, 0);
+    ck_assert_int_eq(w.pl.lost, 0);
+    ck_assert_int_eq(w.pl.landings, 1);
+}
+END_TEST
+
+/* On a tiny planet the launch is capped below its escape speed, so even
+ * that one comes back. */
+START_TEST(test_launch_capped_by_escape)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 3.0f, 6.0f, (vector){0, 1, 0}, (vector){0, 0, 1});
+    float esc = sqrtf(2.0f * 6.0f * 3.0f);
+    ck_assert_float_le(launch_speed(&w, 5.0f), ESCAPE_CAP * esc + 1e-4f);
+    flight f;
+    ck_assert_int_ge(fly(&w, 0.0f, 1.3f, 1.0f, &f), 0);
+    ck_assert_int_eq(w.pl.lost, 0);
+    ck_assert_int_eq(w.pl.owner, 0);
+}
+END_TEST
+
+/* The arc preview is the real flight: same landing spot. */
+START_TEST(test_predict_matches_flight)
+{
+    world w;
+    world_init(&w, 1);
+    float yaw, pitch, charge;
+    ck_assert(world_plan_launch(&w, 1, &yaw, &pitch, &charge));
+    /* Predict from the aimed pose, as the HUD does while charging. */
+    world aimed = w;
+    aimed.pl.fwd = vec_rotate(w.pl.fwd, w.pl.up_frame, yaw);
+    aimed.pl.pitch = pitch;
+    static vector pts[900];
+    int landed;
+    int n = world_predict(&aimed, charge, DT, pts, 900, &landed);
+    ck_assert_int_eq(landed, 1);
+    flight f;
+    ck_assert_int_ge(fly(&w, yaw, pitch, charge, &f), 0);
+    ck_assert_int_eq(w.pl.owner, 1);
+    ck_assert_float_le(vector_magnitude(vector_sub(pts[n - 1], f.landed_at)), 0.05f);
+}
+END_TEST
+
+/* From the spawn point, every planet you can land on has a launch to it. */
+START_TEST(test_every_planet_reachable)
+{
+    world w;
+    world_init(&w, 1);
+    for (int j = 1; j < w.n_planets; j++) {
+        if (w.planets[j].capture <= 0.0f) continue;
+        float yaw, pitch, charge;
+        ck_assert_msg(world_plan_launch(&w, j, &yaw, &pitch, &charge), "no launch to %s",
+                      w.planets[j].name);
+    }
+}
+END_TEST
+
+/* One burst per flight, along the view; landing gives it back. */
+START_TEST(test_burst_once)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 14.0f, 12.0f, (vector){0, 1, 0}, (vector){0, 0, 1});
+    input hop = {.jump = 1};
+    world_update(&w, &hop, DT);
+    ck_assert_int_eq(w.pl.bursts, 0);
+    vector v0 = w.pl.v, look = player_look(&w);
+    world_update(&w, &hop, DT);
+    ck_assert_int_eq(w.pl.bursts, 1);
+    ck_assert_float_ge(vector_dot(vector_sub(w.pl.v, v0), look), BURST_SPEED * 0.9f);
+    world_update(&w, &hop, DT);
+    ck_assert_int_eq(w.pl.bursts, 1);
+    run(&w, (input){0}, 3.0f);
+    ck_assert(w.pl.grounded && w.pl.burst);
+}
+END_TEST
+
+/* Cancelling a charge: SPACE or the cancel key drops it, no launch on
+ * release, no hop either, and holding the button on doesn't start a new
+ * charge until it's been let go. */
+START_TEST(test_cancel_launch)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 14.0f, 12.0f, (vector){0, 1, 0}, (vector){0, 0, 1});
+    for (int by_space = 0; by_space <= 1; by_space++) {
+        run(&w, (input){.launch = 1}, 0.5f);
+        ck_assert(w.pl.charging);
+        input c = {.launch = 1, .jump = by_space, .cancel = !by_space};
+        world_update(&w, &c, DT);
+        ck_assert(!w.pl.charging);
+        ck_assert(w.pl.grounded);
+        run(&w, (input){.launch = 1}, 0.5f);   /* still held: stays cancelled */
+        ck_assert(!w.pl.charging);
+        run(&w, (input){0}, 0.2f);             /* let go: nothing happens */
+        ck_assert(w.pl.grounded);
+    }
+    ck_assert_int_eq(w.pl.launches, 0);
+    ck_assert_int_eq(w.pl.jumps, 0);
+    ck_assert_int_eq(w.pl.cancels, 2);
+    /* And after letting go, a new charge works. */
+    run(&w, (input){.launch = 1}, 0.3f);
+    ck_assert(w.pl.charging);
+    world_update(&w, &(input){0}, DT);
+    ck_assert_int_eq(w.pl.launches, 1);
+}
+END_TEST
+
+/* Charging a launch slows you to a shuffle. */
+START_TEST(test_charging_slows)
+{
+    world w;
+    world_init_bare(&w, (vector){0, 0, 0}, 14.0f, 12.0f, (vector){0, 1, 0}, (vector){0, 0, 1});
+    run(&w, (input){.move_f = 1, .launch = 1}, 0.5f);
+    ck_assert(w.pl.charging);
+    ck_assert_float_le(vector_magnitude(w.pl.v), WALK_SPEED * CHARGE_MOVE + 1e-3f);
 }
 END_TEST
 
@@ -267,12 +497,25 @@ static Suite *world_suite(void) {
     tcase_add_test(walk, test_pitch_clamped);
     tcase_add_test(walk, test_boulder_blocks);
     tcase_add_test(walk, test_random_walk);
+    tcase_add_test(walk, test_beacon_is_finite);
     suite_add_tcase(s, walk);
     TCase *jump = tcase_create("jump");
     tcase_add_test(jump, test_jump_and_land);
     tcase_add_test(jump, test_jump_needs_ground);
     tcase_add_test(jump, test_running_jump_keeps_moving);
     suite_add_tcase(s, jump);
+    TCase *xfer = tcase_create("transfer");
+    tcase_set_timeout(xfer, 60);
+    tcase_add_test(xfer, test_transfer);
+    tcase_add_test(xfer, test_sticky_on_ground);
+    tcase_add_test(xfer, test_failed_launch_comes_home);
+    tcase_add_test(xfer, test_launch_capped_by_escape);
+    tcase_add_test(xfer, test_predict_matches_flight);
+    tcase_add_test(xfer, test_every_planet_reachable);
+    tcase_add_test(xfer, test_burst_once);
+    tcase_add_test(xfer, test_charging_slows);
+    tcase_add_test(xfer, test_cancel_launch);
+    suite_add_tcase(s, xfer);
     TCase *math = tcase_create("math");
     tcase_add_test(math, test_transport);
     tcase_add_test(math, test_gravity_falloff);

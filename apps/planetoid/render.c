@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define FOV ((float)M_PI / 2.5f)
 
@@ -103,53 +104,48 @@ static int textured(scene *s, scene_color a, scene_color b, scene_tex_kind k, fl
 
 /* ------------------------------------------------------------- Planets */
 
-static void draw_planet(scene *s, const planet *p, int i) {
+/* Spheres only, matte, cheap procedural surfaces (no Voronoi, no
+ * reflections, no rings) until the game needs more: the CPU tracer's
+ * frame time goes to what you play with. A planet still needs some
+ * surface pattern, or walking on it gives no sense of motion. */
+static void draw_planet(scene *s, const planet *p) {
     int m;
     switch (p->look) {
     case LOOK_MOSS:
-        m = textured(s, (scene_color){112, 186, 110}, (scene_color){34, 88, 74}, SCENE_TEX_CELLS, 0.9f, 0.04f);
+        m = textured(s, (scene_color){104, 178, 106}, (scene_color){46, 104, 80}, SCENE_TEX_CHECKER, 1.6f, 0.0f);
         break;
     case LOOK_ICE:
-        m = textured(s, (scene_color){220, 236, 250}, (scene_color){120, 170, 220}, SCENE_TEX_CRACKS, 1.2f, 0.25f);
+        m = textured(s, (scene_color){232, 244, 255}, (scene_color){160, 204, 240}, SCENE_TEX_CHECKER, 1.3f, 0.0f);
         break;
     case LOOK_ROCK:
-        m = textured(s, (scene_color){176, 96, 70}, (scene_color){96, 50, 44}, SCENE_TEX_NOISE, 3.0f, 0.02f);
+        m = textured(s, (scene_color){176, 96, 70}, (scene_color){120, 62, 50}, SCENE_TEX_CHECKER, 2.0f, 0.0f);
         break;
     case LOOK_GAS:
     default: {
-        /* Bands around a tilted axis: the texture lives in the planet's
-         * own frame (world_to_obj), and so does the ring. */
+        /* Bands around a tilted axis (the texture in the planet's frame). */
         scene_material g = scene_material_default();
         g.albedo = (scene_color){226, 178, 120};
         g.albedo2 = (scene_color){150, 92, 70};
         g.tex_kind = SCENE_TEX_STRIPES;
         g.tex_scale = p->r * 0.16f;
-        vector tilt = {0.0f, 0.35f, 0.42f};
-        g.world_to_obj = mat4_affine_inverse(mat4_trs(p->c, tilt, (vector){1, 1, 1}));
+        g.world_to_obj = mat4_affine_inverse(mat4_trs(p->c, (vector){0.0f, 0.35f, 0.42f},
+                                                      (vector){1, 1, 1}));
         m = scene_add_material(s, g);
-        if (p->ring) {
-            vector axis = mat4_transform_dir(mat4_rotate_xyz(tilt), (vector){1, 0, 0});
-            int mr = textured(s, (scene_color){200, 180, 150}, (scene_color){130, 110, 96},
-                              SCENE_TEX_NONE, 1.0f, 0.0f);
-            static const float R[3] = {1.45f, 1.62f, 1.78f}, T[3] = {0.035f, 0.05f, 0.03f};
-            for (int k = 0; k < 3; k++)
-                scene_add_torus(s, (scene_torus){.center = p->c, .axis = axis,
-                                                 .major_radius = p->r * R[k],
-                                                 .minor_radius = p->r * T[k], .material = mr});
-        }
         break;
     }
     }
-    (void)i;
     scene_add_sphere(s, (scene_sphere){.center = p->c, .radius = p->r, .material = m});
 }
 
 /* --------------------------------------------------------------- Props */
 
+/* All spheres: boulders as they are, a crystal as a small glowing bead
+ * at its tip height, the beacon as a column of beads under a pulsing
+ * lamp. */
 static void draw_props(scene *s, const world *w) {
-    int m_rock = textured(s, (scene_color){120, 118, 128}, (scene_color){70, 70, 82}, SCENE_TEX_NOISE, 0.5f, 0.05f);
+    int m_rock = textured(s, (scene_color){120, 118, 128}, (scene_color){120, 118, 128}, SCENE_TEX_NONE, 1, 0.0f);
     int m_cry[2] = {unlit_mat(s, (scene_color){90, 240, 255}), unlit_mat(s, (scene_color){255, 110, 230})};
-    int m_post = textured(s, (scene_color){210, 214, 226}, (scene_color){210, 214, 226}, SCENE_TEX_NONE, 1, 0.3f);
+    int m_post = textured(s, (scene_color){210, 214, 226}, (scene_color){210, 214, 226}, SCENE_TEX_NONE, 1, 0.0f);
     float pulse = 0.5f + 0.5f * sinf(w->t * 3.0f);
     int m_lamp = unlit_mat(s, (scene_color){255, (uint8_t)(170 + 60 * pulse), 60});
     for (int i = 0; i < w->n_props; i++) {
@@ -159,31 +155,140 @@ static void draw_props(scene *s, const world *w) {
             scene_add_sphere(s, (scene_sphere){.center = p->p, .radius = p->r, .material = m_rock});
             break;
         case PROP_CRYSTAL: {
-            /* A cone pointing out of the ground, apex at the top. */
-            vector apex = vector_add(p->p, vector_scale(p->n, p->h));
-            scene_add_cone(s, (scene_cone){.apex = apex, .axis = vector_scale(p->n, -1.0f),
-                                           .height = p->h, .radius = p->r, .material = m_cry[i & 1]});
+            float r = p->r * 1.6f;
+            vector at = vector_add(p->p, vector_scale(p->n, r * 0.6f));
+            scene_add_sphere(s, (scene_sphere){.center = at, .radius = r, .material = m_cry[i & 1]});
             break;
         }
         case PROP_BEACON: {
-            vector mid = vector_add(p->p, vector_scale(p->n, p->h * 0.5f));
-            scene_add_cylinder(s, (scene_cylinder){.center = mid, .axis = p->n, .radius = p->r,
-                                                   .half_height = p->h * 0.5f, .material = m_post});
+            int beads = (int)(p->h / (p->r * 1.6f)) + 1;
+            for (int k = 0; k < beads; k++) {
+                float along = p->h * ((float)k + 0.5f) / (float)beads;
+                scene_add_sphere(s, (scene_sphere){.center = vector_add(p->p, vector_scale(p->n, along)),
+                                                   .radius = p->r, .material = m_post});
+            }
             vector top = vector_add(p->p, vector_scale(p->n, p->h + 0.5f));
             scene_add_sphere(s, (scene_sphere){.center = top, .radius = 0.55f + 0.1f * pulse,
                                                .material = m_lamp});
-            scene_add_torus(s, (scene_torus){.center = vector_add(p->p, vector_scale(p->n, 0.1f)),
-                                             .axis = p->n, .major_radius = 1.2f, .minor_radius = 0.08f,
-                                             .material = m_lamp});
             break;
         }
         }
     }
 }
 
+/* --------------------------------------------------- Shells and the arc */
+
+/* Where a charged launch would land, worked out once per frame and shared
+ * by the scene (dots, landing ring, highlighted shell) and the HUD. */
+typedef struct {
+    int    active;
+    int    n, landed;
+    vector pts[200];
+} arc_preview;
+
+static void predict_arc(const world *w, arc_preview *a) {
+    a->active = w->pl.charging;
+    a->n = 0;
+    a->landed = -1;
+    if (!a->active) return;
+    a->n = world_predict(w, w->pl.charge, 1.0f / 30.0f, a->pts, 200, &a->landed);
+}
+
+/* Each reachable planet's capture shell, drawn on the HUD as its
+ * outline: the silhouette circle of a sphere of radius `capture` seen
+ * from the eye, projected the way the tracer projects (vertical FOV), so
+ * it sits exactly around the planet. Costs no rays. Not drawn while
+ * you're inside it. */
+static void plot(hud_target t, int x, int y, uint32_t rgb, float a) {
+    if (x < 0 || y < 0 || x >= t.w || y >= t.h) return;
+    uint32_t d = t.px[y * t.w + x];
+    uint32_t r = (uint32_t)((float)((d >> 16) & 255) * (1 - a) + (float)((rgb >> 16) & 255) * a);
+    uint32_t g = (uint32_t)((float)((d >> 8) & 255) * (1 - a) + (float)((rgb >> 8) & 255) * a);
+    uint32_t b = (uint32_t)((float)(d & 255) * (1 - a) + (float)(rgb & 255) * a);
+    t.px[y * t.w + x] = 0xFF000000u | r << 16 | g << 8 | b;
+}
+
+static void line(hud_target t, int x0, int y0, int x1, int y1, uint32_t rgb, float a) {
+    int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (int guard = 0; guard < 4096; guard++) {
+        plot(t, x0, y0, rgb, a);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+/* Screen position of world point q; 0 if it's behind the camera. */
+static int project(const scene_camera *cam, int w, int h, vector q, float *x, float *y) {
+    vector d = vector_sub(q, cam->origin);
+    float z = vector_dot(d, cam->forward);
+    if (z < 0.05f) return 0;
+    float f = (float)h / (2.0f * tanf(FOV / 2.0f));
+    *x = (float)w * 0.5f + vector_dot(d, cam->right) / z * f;
+    *y = (float)h * 0.5f - vector_dot(d, cam->up) / z * f;
+    return 1;
+}
+
+static void draw_shells(hud_target t, const scene_camera *cam, const world *w, const arc_preview *a) {
+    vector eye = player_eye(w);
+    for (int i = 0; i < w->n_planets; i++) {
+        const planet *p = &w->planets[i];
+        float R = p->capture;
+        if (R <= 0.0f) continue;
+        vector to_eye = vector_sub(eye, p->c);
+        float D = vector_magnitude(to_eye);
+        if (D <= R * 1.02f) continue;
+        vector n = vector_scale(to_eye, 1.0f / D);
+        vector c = vector_add(p->c, vector_scale(n, R * R / D));
+        float ring = R * sqrtf(1.0f - (R / D) * (R / D));
+        vector u = vector_normalize(vector_cross(n, fabsf(n.y) < 0.9f ? (vector){0, 1, 0} : (vector){1, 0, 0}));
+        vector v = vector_cross(n, u);
+        uint32_t col = (a->active && a->landed == i) ? 0xFFD66Eu : i == w->pl.owner ? 0x3C8CAAu : 0x8CA0E6u;
+        float alpha = (a->active && a->landed == i) ? 0.9f : 0.45f;
+        const int N = 96;
+        float px0 = 0, py0 = 0;
+        int ok0 = 0;
+        for (int k = 0; k <= N; k++) {
+            float ang = 6.2831853f * (float)k / (float)N;
+            vector q = vector_add(c, vector_add(vector_scale(u, ring * cosf(ang)), vector_scale(v, ring * sinf(ang))));
+            float px, py;
+            int ok = project(cam, t.w, t.h, q, &px, &py);
+            if (ok && ok0) line(t, (int)px0, (int)py0, (int)px, (int)py, col, alpha);
+            px0 = px; py0 = py; ok0 = ok;
+        }
+    }
+}
+
+/* Dots along the predicted flight, coloured by where it ends: green on
+ * another planet, amber back where you are, red still flying; a marble
+ * on the ground where you'd land. */
+static void draw_arc(scene *s, const world *w, const arc_preview *a) {
+    if (!a->active || a->n < 2) return;
+    scene_color c = a->landed < 0 ? (scene_color){255, 80, 70}
+                  : a->landed == w->pl.owner ? (scene_color){255, 170, 60}
+                                             : (scene_color){120, 255, 150};
+    int m = unlit_mat(s, c);
+    vector eye = player_eye(w);
+    for (int i = 2; i < a->n - 1; i += 2) {
+        float d = vector_magnitude(vector_sub(a->pts[i], eye));
+        if (d < 3.0f) continue;   /* right at the eye they'd blot out the view */
+        scene_add_sphere(s, (scene_sphere){.center = a->pts[i], .radius = 0.05f + d * 0.004f,
+                                           .material = m});
+    }
+    if (a->landed >= 0) {   /* a glowing marble where you'd touch down */
+        const planet *P = &w->planets[a->landed];
+        vector n = vector_normalize(vector_sub(a->pts[a->n - 1], P->c));
+        scene_add_sphere(s, (scene_sphere){.center = vector_add(P->c, vector_scale(n, P->r + 0.15f)),
+                                           .radius = 0.35f, .material = m});
+    }
+}
+
 /* ----------------------------------------------------------------- HUD */
 
-static void draw_hud(const world *w, uint32_t *px, int width, int height, const fx_state *fx) {
+static void draw_hud(const world *w, uint32_t *px, int width, int height, const fx_state *fx,
+                     const arc_preview *a) {
     hud_target t = {px, width, height};
     int sc = height / 150;
     if (sc < 1) sc = 1;
@@ -196,8 +301,38 @@ static void draw_hud(const world *w, uint32_t *px, int width, int height, const 
         hud_rect(t, cx - o, cy - gap - len - o, 1 + 2 * o, len + 2 * o, c);
         hud_rect(t, cx - o, cy + gap + 1 - o, 1 + 2 * o, len + 2 * o, c);
     }
-    if (!fx->debug) return;
     char buf[96];
+    const player *pl = &w->pl;
+
+    /* Where you are, and the moment another planet takes you. */
+    snprintf(buf, sizeof buf, "%s", w->planets[pl->owner].name);
+    hud_text(t, 6 * sc, height - 13 * sc, buf, sc, 0xFFB0F0FFu);
+    if (pl->handoffs > 0 && pl->captured_t < 1.6f) {
+        snprintf(buf, sizeof buf, "CAPTURED BY %s", w->planets[pl->owner].name);
+        hud_text_center(t, height / 3, buf, sc * 2, 0xFFFFD66Eu);
+    }
+
+    /* Launch charge under the crosshair, coloured like the arc. */
+    if (pl->charging) {
+        float k = pl->charge / LAUNCH_CHARGE;
+        if (k > 1.0f) k = 1.0f;
+        uint32_t c = a->landed < 0 ? 0xFFFF5046u : a->landed == pl->owner ? 0xFFFFAA3Cu : 0xFF78FF96u;
+        int bw = 44 * sc, bh = 3 * sc, bx = cx - bw / 2, by = cy + 12 * sc;
+        hud_rect(t, bx - 1, by - 1, bw + 2, bh + 2, 0xFF000000u);
+        hud_rect(t, bx, by, bw, bh, 0xFF202830u);
+        hud_rect(t, bx, by, (int)((float)bw * k), bh, c);
+        snprintf(buf, sizeof buf, a->landed >= 0 ? "%.0f M/S  %s" : "%.0f M/S", launch_speed(w, pl->charge),
+                 a->landed >= 0 ? w->planets[a->landed].name : "");
+        hud_text_center(t, by + bh + 3 * sc, buf, sc, c);
+    }
+
+    /* The air burst: a ring while it's there to use. */
+    if (!pl->grounded) {
+        int r = 3 * sc;
+        hud_circle(t, cx, height - 10 * sc, r, pl->burst ? 0xFF78F5FFu : 0xFF304050u, pl->burst);
+    }
+
+    if (!fx->debug) return;
     vector up = player_up(w);
     float vr = vector_dot(w->pl.v, up);
     float vt = vector_magnitude(vector_sub(w->pl.v, vector_scale(up, vr)));
@@ -207,13 +342,17 @@ static void draw_hud(const world *w, uint32_t *px, int width, int height, const 
     hud_text(t, 4 * sc, 13 * sc, buf, sc, 0xFFB0F0FFu);
     snprintf(buf, sizeof buf, "UP %.2f %.2f %.2f", up.x, up.y, up.z);
     hud_text(t, 4 * sc, 22 * sc, buf, sc, 0xFF8090A0u);
+    snprintf(buf, sizeof buf, "LAUNCHES %d  HANDOFFS %d  BURSTS %d", pl->launches, pl->handoffs, pl->bursts);
+    hud_text(t, 4 * sc, 31 * sc, buf, sc, 0xFF8090A0u);
 }
 
 /* ---------------------------------------------------------------- Frame */
 
 void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
                   uint32_t *px, int width, int height, fx_state *fx) {
-    scene_camera_place_up(cam, player_eye(w), player_look(w), player_up(w));
+    scene_camera_place_up(cam, player_eye(w), player_look(w), player_view_up(w));
+    static arc_preview arc;
+    predict_arc(w, &arc);
 
     scene_clear(s);
     int sky = scene_add_texture(s, (scene_texture){sky_px, SKY_W, SKY_H});
@@ -224,9 +363,14 @@ void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
     /* A dim, cool fill from the gas giant's side so the night side isn't flat. */
     scene_add_light(s, (scene_light){.direction = vector_normalize((vector){-0.5f, 0.2f, 0.8f}),
                                      .intensity = 0.18f});
+    /* And a faint one from below: the undersides of the planets above
+     * you are what you look at before a launch. */
+    scene_add_light(s, (scene_light){.direction = vector_normalize((vector){0.2f, -1.0f, -0.3f}),
+                                     .intensity = 0.14f});
 
-    for (int i = 0; i < w->n_planets; i++) draw_planet(s, &w->planets[i], i);
+    for (int i = 0; i < w->n_planets; i++) draw_planet(s, &w->planets[i]);
     draw_props(s, w);
+    draw_arc(s, w, &arc);
 
     rt_viewport vp = {width, height, FOV};
     rt_renderer_render(rnd, s, cam, &vp, px, NULL);
@@ -236,5 +380,6 @@ void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
     }
     postfx_vignette vig = {1, 0.35f, 0.55f};
     postfx_vignette_apply(px, width, height, &vig);
-    draw_hud(w, px, width, height, fx);
+    draw_shells((hud_target){px, width, height}, cam, w, &arc);
+    draw_hud(w, px, width, height, fx, &arc);
 }

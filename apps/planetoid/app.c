@@ -128,7 +128,8 @@ static void on_event(app *a, world *w, const SDL_Event *e, input *in) {
     case SDL_KEYDOWN:
         if (e->key.repeat) break;
         switch (e->key.keysym.sym) {
-        case SDLK_SPACE: in->jump = 1; break;
+        case SDLK_SPACE: in->jump = 1; break;   /* also cancels a charging launch */
+        case SDLK_q: in->cancel = 1; break;
         case SDLK_ESCAPE:
             if (a->mouse_captured) app_capture_mouse(a, 0);   /* again quits */
             else a->quit = 1;
@@ -149,11 +150,14 @@ static void on_event(app *a, world *w, const SDL_Event *e, input *in) {
     }
 }
 
-static void held_controls(input *in, float dt) {
+static void held_controls(input *in, float dt, int mouse_captured) {
     const Uint8 *k = SDL_GetKeyboardState(NULL);
     in->move_f = (float)(k[SDL_SCANCODE_W] - k[SDL_SCANCODE_S]);
     in->move_s = (float)(k[SDL_SCANCODE_D] - k[SDL_SCANCODE_A]);
     in->sprint = k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT];
+    /* Launch: hold right mouse button or E to charge, release to fly. */
+    int rmb = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_RMASK) != 0;
+    in->launch = (mouse_captured && rmb) || k[SDL_SCANCODE_E];
     in->look_dx += (float)(k[SDL_SCANCODE_RIGHT] - k[SDL_SCANCODE_LEFT]) * LOOK_SPEED * dt;
     in->look_dy += (float)(k[SDL_SCANCODE_UP] - k[SDL_SCANCODE_DOWN]) * LOOK_SPEED * dt;
 }
@@ -223,7 +227,7 @@ int app_run(world *w, const app_config *cfg) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) on_event(&a, w, &e, &in);
         if (a.quit) break;
-        held_controls(&in, dt);
+        held_controls(&in, dt, a.mouse_captured);
         world_update(w, &in, dt);
 
         Uint32 r0 = SDL_GetTicks();
@@ -235,8 +239,8 @@ int app_run(world *w, const app_config *cfg) {
         fps_frames++;
         if (now - fps_last >= 1000) {
             char title[160];
-            snprintf(title, sizeof title, "Planetoid | %s %d FPS (%.1f ms, %dx%d)",
-                     rt_renderer_name(a.active), fps_frames,
+            snprintf(title, sizeof title, "Planetoid  %s | %s %d FPS (%.1f ms, %dx%d)",
+                     w->planets[w->pl.owner].name, rt_renderer_name(a.active), fps_frames,
                      fps_frames ? (float)render_ms / (float)fps_frames : 0.0f,
                      a.render_w, a.render_h);
             SDL_SetWindowTitle(a.window, title);
