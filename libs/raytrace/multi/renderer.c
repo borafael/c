@@ -16,6 +16,17 @@
  * band redrawn by a working one in the same frame and gets no rows
  * after that.
  *
+ * Equal times don't guarantee a faster frame: a worker too slow for even
+ * its minimum share holds every frame up, and on a laptop a busy CPU can
+ * cost the GPU clock speed (shared power and heat). So every few seconds
+ * one worker is tried the other way round, left out if it's in (only
+ * workers with a small share), back in if it's out, for a few frames;
+ * the change stays if frames got faster.
+ * Each worker's trials get twice as far apart every time (up to 16 times
+ * the first spacing, 32 s), so a settled split is rarely disturbed; a new
+ * resolution starts over. RT_MULTI_PROBE=0 turns this off, and
+ * RT_MULTI_PROBE=<ms> sets the first spacing (tests use it).
+ *
  * Step 4 settles where every worker takes the same time: if they all
  * take T, each one's rate is rows/T, proportional to the rows it already
  * has, so nothing moves. Rows near the horizon usually cost more than
@@ -52,6 +63,23 @@ rt_renderer *rt_cpu_renderer_create_threads(int threads);
 /* Every worker keeps at least this share of the rows, so a slow one is
  * still measured and can earn rows back if it speeds up. */
 #define MIN_SHARE 0.02f
+/* Trials (see the top): the first one this long after the first frame,
+ * spacing doubling per failed trial up to the max; frames left to settle
+ * after a change, then frames measured on each side; how much faster
+ * (median frame time) the trial must be to stick. */
+#define PROBE_FIRST_MS 2000.0
+#define PROBE_MAX_FACTOR 16.0
+#define PROBE_SETTLE   3
+#define PROBE_FRAMES   8
+#define PROBE_GAIN     0.97f
+/* A trial whose first PROBE_EARLY frames are all this much slower than
+ * before ends there, instead of making PROBE_FRAMES frames slow. */
+#define PROBE_EARLY      3
+#define PROBE_EARLY_LOSS 1.25f
+/* Only workers with less than this share of the rows are tried without:
+ * leaving out one with more would need the rest to speed up by more than
+ * 1 / (1 - share), which sharing power or heat with it can't give. */
+#define PROBE_MAX_SHARE 0.25f
 
 typedef struct {
     rt_renderer *r;
@@ -62,6 +90,9 @@ typedef struct {
     float        ms;
     int          failed;      /* this frame's band failed */
     int          dead;        /* failed before: no more rows */
+    int          benched;     /* left out: frames were faster without it */
+    double       next_probe;  /* when to next try it the other way round */
+    double       probe_gap;   /* ms between trials, doubling on failure */
     struct multi_data *m;     /* back pointer for the task */
 } worker;
 
@@ -73,6 +104,15 @@ typedef struct multi_data {
     char         name[160];
     rt_multi_stats stats;
     int          last_height;
+
+    /* Trials (see the top). probe is the worker being tried, or -1. */
+    int          probe_on;    /* RT_MULTI_PROBE */
+    double       probe_first; /* ms before the first trial */
+    int          probe;
+    int          settle;      /* frames to skip before measuring */
+    int          nhist;
+    float        hist[PROBE_FRAMES];
+    float        base_ms;     /* median frame before the trial */
 
     /* The frame being rendered, read by the helper tasks. */
     const scene        *scene;
@@ -115,16 +155,17 @@ static void assign_bands(multi_data *m, int y0, int y1) {
     float share[RT_MULTI_WORKERS_MAX], total = 0;
     int measured = 1, alive = 0;
     for (int i = 0; i < m->n; i++) {
-        if (m->w[i].dead) continue;
+        if (m->w[i].dead || m->w[i].benched) continue;
         alive++;
         if (m->w[i].rate <= 0) measured = 0;
     }
     for (int i = 0; i < m->n; i++) {
-        share[i] = m->w[i].dead ? 0 : measured ? m->w[i].rate : 1.0f;  /* equal until measured */
+        int off = m->w[i].dead || m->w[i].benched;
+        share[i] = off ? 0 : measured ? m->w[i].rate : 1.0f;  /* equal until measured */
         total += share[i];
     }
     for (int i = 0; i < m->n; i++) {
-        if (m->w[i].dead) continue;
+        if (m->w[i].dead || m->w[i].benched) continue;
         share[i] = total > 0 ? share[i] / total : 1.0f;
         if (share[i] < MIN_SHARE) share[i] = MIN_SHARE;
     }
@@ -158,6 +199,80 @@ static void update_rates(multi_data *m) {
 
 /* Rows [y0, y1) of the frame: the whole frame, or (on an rtworker) the
  * band the host gave this machine. */
+static float median(const float *v, int n) {
+    float s[PROBE_FRAMES];
+    memcpy(s, v, (size_t)n * sizeof *s);
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && s[j - 1] > s[j]; j--) {
+            float t = s[j]; s[j] = s[j - 1]; s[j - 1] = t;
+        }
+    return n % 2 ? s[n / 2] : 0.5f * (s[n / 2 - 1] + s[n / 2]);
+}
+
+static void restart_probes(multi_data *m, double now) {
+    m->probe = -1;
+    m->nhist = 0;
+    m->settle = PROBE_SETTLE;
+    for (int i = 0; i < m->n; i++) {
+        m->w[i].benched = 0;
+        m->w[i].probe_gap = m->probe_first;
+        m->w[i].next_probe = now + m->probe_first * (1.0 + 0.25 * i);   /* staggered */
+    }
+}
+
+/* After each frame: collect frame times; start a trial when one is due,
+ * or judge the trial that just collected its frames. */
+static void probe_step(multi_data *m, float frame_ms, double now) {
+    if (!m->probe_on || m->n < 2) return;
+    if (m->probe >= 0 && m->w[m->probe].dead) {          /* died mid-trial */
+        m->probe = -1; m->nhist = 0; m->settle = PROBE_SETTLE;
+        return;
+    }
+    if (m->settle > 0) { m->settle--; return; }
+    m->hist[m->nhist++] = frame_ms;
+    int losing = 0;
+    if (m->probe >= 0 && m->nhist == PROBE_EARLY) {
+        losing = 1;
+        for (int i = 0; i < m->nhist; i++)
+            losing &= m->hist[i] > m->base_ms * PROBE_EARLY_LOSS;
+    }
+    if (m->nhist < PROBE_FRAMES && !losing) return;
+    float med = median(m->hist, m->nhist);
+    m->nhist = 0;
+
+    if (m->probe >= 0) {                                  /* judge it */
+        worker *w = &m->w[m->probe];
+        if (med >= m->base_ms * PROBE_GAIN) {
+            w->benched = !w->benched;                     /* undo it */
+            m->settle = PROBE_SETTLE;
+        }
+        /* Either way, the answer is less likely to change the sooner it's
+         * asked again: wait twice as long next time. */
+        double max = m->probe_first * PROBE_MAX_FACTOR;
+        w->probe_gap = w->probe_gap * 2 < max ? w->probe_gap * 2 : max;
+        w->next_probe = now + w->probe_gap;
+        m->probe = -1;
+        return;
+    }
+
+    int active = 0, pick = -1;
+    float total = 0;
+    for (int i = 0; i < m->n; i++)
+        if (!m->w[i].dead && !m->w[i].benched) { active++; total += m->w[i].rate; }
+    for (int i = 0; i < m->n; i++) {
+        worker *w = &m->w[i];
+        if (w->dead || w->next_probe > now) continue;
+        if (!w->benched && (active < 2 || total <= 0 ||
+                            w->rate / total >= PROBE_MAX_SHARE)) continue;
+        if (pick < 0 || w->next_probe < m->w[pick].next_probe) pick = i;
+    }
+    if (pick < 0) return;
+    m->base_ms = med;
+    m->probe = pick;
+    m->w[pick].benched = !m->w[pick].benched;
+    m->settle = PROBE_SETTLE;
+}
+
 static int multi_render_band(rt_renderer *r, const scene *scene_in,
                              const scene_camera *camera, const rt_viewport *viewport,
                              uint32_t *pixels, rt_gbuffer *gbuf,
@@ -166,10 +281,12 @@ static int multi_render_band(rt_renderer *r, const scene *scene_in,
     double t0 = now_ms();
     int h = viewport->height;
 
-    /* A new resolution invalidates rows/ms; start again from equal. */
+    /* A new resolution invalidates rows/ms and what helped; start again
+     * from equal, everyone in. */
     if (h != m->last_height) {
         for (int i = 0; i < m->n; i++) m->w[i].rate = 0;
         m->last_height = h;
+        restart_probes(m, t0);
     }
 
     /* 1. Prepare: skinning is the one step that writes to the scene. */
@@ -220,8 +337,10 @@ static int multi_render_band(rt_renderer *r, const scene *scene_in,
 
     /* 4. Rebalance for the next frame, and publish stats. */
     update_rates(m);
+    double t1 = now_ms();
     m->stats.workers = m->n;
-    m->stats.frame_ms = (float)(now_ms() - t0);
+    m->stats.frame_ms = (float)(t1 - t0);
+    probe_step(m, m->stats.frame_ms, t1);
     float total = 0;
     int alive = 0;
     for (int i = 0; i < m->n; i++) { total += m->w[i].rate; alive += !m->w[i].dead; }
@@ -229,10 +348,11 @@ static int multi_render_band(rt_renderer *r, const scene *scene_in,
         worker *w = &m->w[i];
         memcpy(m->stats.w[i].name, w->name, sizeof w->name);
         m->stats.w[i].dead = w->dead;
+        m->stats.w[i].benched = w->benched;
         m->stats.w[i].y0 = w->y0;
         m->stats.w[i].y1 = w->y1;
         m->stats.w[i].ms = w->ms;
-        m->stats.w[i].share = w->dead ? 0
+        m->stats.w[i].share = w->dead || w->benched ? 0
                             : total > 0 ? w->rate / total : 1.0f / (float)(alive ? alive : 1);
     }
     return alive > 0 ? 0 : -1;
@@ -278,6 +398,10 @@ static rt_renderer *finish(multi_data *m) {
         return NULL;
     }
     rt_scene_accel_init(&m->accel);
+    const char *probe = getenv("RT_MULTI_PROBE");
+    m->probe_on = !(probe && probe[0] == '0');
+    m->probe_first = probe && atof(probe) > 0 ? atof(probe) : PROBE_FIRST_MS;
+    m->probe = -1;
 
     size_t len = (size_t)snprintf(m->name, sizeof m->name, "Multi (");
     for (int i = 0; i < m->n && len < sizeof m->name; i++) {

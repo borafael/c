@@ -211,8 +211,11 @@ END_TEST
 
 /* ---- load balancing, with a deliberately slow worker ---- */
 
-/* Wraps a renderer and makes it take (1 + slow) times as long. */
-typedef struct { rt_renderer *inner; double slow; } slow_data;
+/* Wraps a renderer and makes it take (1 + slow) times as long, plus
+ * fixed_ms per band (like a far-away remote worker) and row_ms per row.
+ * With no inner renderer it only sleeps: a worker whose rows all cost
+ * the same, for testing the balancing itself. */
+typedef struct { rt_renderer *inner; double slow, fixed_ms, row_ms; } slow_data;
 
 static double ms_now(void) {
     struct timespec ts;
@@ -225,8 +228,9 @@ static int slow_band(rt_renderer *r, const scene *s, const scene_camera *c,
                      int y0, int y1, unsigned flags) {
     slow_data *d = r->backend_data;
     double t0 = ms_now();
-    rt_renderer_render_band(d->inner, s, c, vp, px, g, y0, y1, flags);
-    double extra = (ms_now() - t0) * d->slow;
+    if (d->inner) rt_renderer_render_band(d->inner, s, c, vp, px, g, y0, y1, flags);
+    double extra = (ms_now() - t0) * d->slow + (y1 > y0 ? d->fixed_ms : 0) +
+                   (y1 - y0) * d->row_ms;
     struct timespec ts = { (time_t)(extra / 1000), (long)(fmod(extra, 1000.0) * 1e6) };
     nanosleep(&ts, NULL);
     return 0;
@@ -271,11 +275,76 @@ START_TEST(test_balances_towards_faster_worker)
 }
 END_TEST
 
+/* Fraction of `ms` worth of frames in which worker 1 was left out. */
+static float benched_fraction(rt_renderer *m, const scene *s, const scene_camera *cam,
+                              uint32_t *px, const rt_viewport *vp, double ms) {
+    int frames = 0, benched = 0;
+    double end = ms_now() + ms;
+    rt_multi_stats st;
+    while (ms_now() < end) {
+        rt_renderer_render(m, s, cam, vp, px, NULL);
+        rt_multi_get_stats(m, &st);
+        frames++;
+        benched += st.w[1].benched;
+        ck_assert_int_eq(st.w[0].y0, 0);           /* bands still tile it */
+        ck_assert_int_eq(st.w[1].y1, vp->height);
+    }
+    return frames ? (float)benched / (float)frames : 0;
+}
+
+START_TEST(test_leaves_out_worker_that_slows_frames)
+{
+    setenv("RT_MULTI_PROBE", "100", 1);   /* trials every 100 ms, not 2 s */
+    scene *s = spheres_scene();
+    scene_camera *cam = camera();
+    uint32_t *px = malloc(sizeof(uint32_t) * 320 * 240);
+    rt_viewport vp = {320, 240, (float)M_PI / 3.0f};
+
+    /* Sleeping workers whose rows all cost the same: 0.05 ms a row for
+     * the main one, 12 ms a frame alone. */
+    slow_data fd = { NULL, 0, 0, 0.05 };
+    rt_renderer fast = { .name_fn = slow_name, .render_band_fn = slow_band, .backend_data = &fd };
+
+    /* 25 ms per band whatever its size (a far-away machine): even its
+     * minimum share doubles the frame, so it's left out and stays out. */
+    slow_data far = { NULL, 0, 25.0, 0.05 };
+    rt_renderer slow = { .name_fn = slow_name, .render_band_fn = slow_band, .backend_data = &far };
+    rt_renderer *workers[2] = { &fast, &slow };
+    rt_renderer *m = rt_multi_create_with(workers, 2);
+    benched_fraction(m, s, cam, px, &vp, 800);          /* time to decide */
+    float out = benched_fraction(m, s, cam, px, &vp, 800);
+    ck_assert_msg(out > 0.8f, "far worker left out of only %.0f%% of frames", 100 * out);
+    rt_renderer_destroy(m);
+
+    /* A fifth as fast, no fixed cost: it gets a sixth of the rows, little
+     * enough to be tried without, and frames are a sixth faster with it,
+     * so those trials fail and it's in for all but the trial frames. */
+    slow_data hd = { NULL, 0, 0, 0.25 };
+    rt_renderer useful = { .name_fn = slow_name, .render_band_fn = slow_band, .backend_data = &hd };
+    workers[1] = &useful;
+    m = rt_multi_create_with(workers, 2);
+    benched_fraction(m, s, cam, px, &vp, 300);          /* let it balance */
+    rt_multi_stats st;
+    rt_multi_get_stats(m, &st);
+    ck_assert_msg(st.w[1].share > 0.1f && st.w[1].share < 0.25f,
+                  "useful worker's share %.2f (want ~1/6: small enough to be tried)", st.w[1].share);
+    out = benched_fraction(m, s, cam, px, &vp, 1500);
+    ck_assert_msg(out < 0.4f, "useful worker left out of %.0f%% of frames", 100 * out);
+    rt_renderer_destroy(m);
+
+    free(px);
+    scene_camera_destroy(cam);
+    scene_destroy(s);
+    unsetenv("RT_MULTI_PROBE");
+}
+END_TEST
+
 static Suite *multi_suite(void) {
     Suite *s = suite_create("multi");
     TCase *tc = tcase_create("split-frame");
     tcase_set_timeout(tc, 60);
     tcase_add_test(tc, test_band_touches_only_its_rows);
+    tcase_add_test(tc, test_leaves_out_worker_that_slows_frames);
     tcase_add_test(tc, test_multi_matches_single);
     tcase_add_test(tc, test_multi_skinned_mesh);
     tcase_add_test(tc, test_tiny_frames);

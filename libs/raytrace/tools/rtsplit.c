@@ -106,6 +106,7 @@ int main(int argc, char **argv) {
                        (int)(100.0f * (float)(st.w[i].y1 - st.w[i].y0) / (float)h + 0.5f),
                        st.w[i].ms);
                 if (st.w[i].dead) printf(" (gone)");
+                else if (st.w[i].benched) printf(" (left out)");
             }
             if (verify) printf("  diff %lld", bad);
             printf("\n");

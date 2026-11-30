@@ -254,6 +254,8 @@ typedef struct {
         float ms;         /* how long it took */
         float share;      /* fraction of the frame it gets next */
         int   dead;       /* failed (a remote worker went away): no rows */
+        int   benched;    /* left out: frames were faster without it
+                           * (retried now and then, see multi/renderer.c) */
     } w[RT_MULTI_WORKERS_MAX];
     float frame_ms;       /* wall time of the last frame */
 } rt_multi_stats;

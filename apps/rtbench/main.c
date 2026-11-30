@@ -105,7 +105,9 @@ static void usage(void) {
         "               [--gbuffer] [--spec SPEC]... [--only NAME] [--save DIR]\n"
         "Times CPU, OpenGL and CPU+OpenGL split-frame rendering. Each --spec\n"
         "adds a multi-renderer config, e.g. cpu,opengl,remote:auto. --only runs\n"
-        "just the config with that name (CPU, OpenGL, \"CPU + OpenGL\" or a spec).\n");
+        "just the configs with those names (CPU, OpenGL, \"CPU + OpenGL\" or a spec;\n"
+        "repeatable). Splits try leaving devices out after 2 s: give them a long\n"
+        "--warmup to see where they settle.\n");
 }
 
 static void print_machine(void) {
@@ -133,7 +135,8 @@ int main(int argc, char **argv) {
     int nsizes = 3, frames = 120, warmup = 30, want_gbuf = 0;
     const char *specs[MAX_CONFIGS];
     int nspecs = 0;
-    const char *save = NULL, *only = NULL;
+    const char *save = NULL, *only[MAX_CONFIGS];
+    int nonly = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--sizes") && v) {
@@ -145,7 +148,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--gbuffer")) want_gbuf = 1;
         else if (!strcmp(a, "--spec") && v && nspecs < MAX_CONFIGS - 3) { specs[nspecs++] = v; i++; }
         else if (!strcmp(a, "--save") && v) { save = v; i++; }
-        else if (!strcmp(a, "--only") && v) { only = v; i++; }
+        else if (!strcmp(a, "--only") && v && nonly < MAX_CONFIGS) { only[nonly++] = v; i++; }
         else { usage(); return 2; }
     }
     if (frames < 1) frames = 1;
@@ -218,10 +221,11 @@ int main(int argc, char **argv) {
     }
     int nrun = 0;
     for (int c = 0; c < ncfg; c++) {
-        cfg[c].run = !only || !strcasecmp(only, cfg[c].name);
+        cfg[c].run = !nonly;
+        for (int k = 0; k < nonly; k++) cfg[c].run |= !strcasecmp(only[k], cfg[c].name);
         nrun += cfg[c].run;
     }
-    if (!nrun) { fprintf(stderr, "rtbench: no config to run%s%s\n", only ? " named " : "", only ? only : ""); return 1; }
+    if (!nrun) { fprintf(stderr, "rtbench: no config matches --only\n"); return 1; }
     printf("scene    tools/rtsplit's: 30 spheres, textured BVH grid mesh, skinned strip\n");
     printf("timing   %d warm-up + %d timed frames per config%s\n\n", warmup, frames,
            want_gbuf ? ", with G-buffer" : "");
@@ -245,6 +249,7 @@ int main(int argc, char **argv) {
             img[c] = calloc(n, 4);
             if (!cfg[c].run) continue;
             double share_rows[RT_MULTI_WORKERS_MAX] = {0}, worker_ms[RT_MULTI_WORKERS_MAX] = {0};
+            int worker_frames[RT_MULTI_WORKERS_MAX] = {0};
             rt_multi_stats st = {0};
             for (int f = 0; f < warmup + frames; f++) {
                 bench_scene_animate(s, cam, f);
@@ -256,7 +261,10 @@ int main(int argc, char **argv) {
                 if (cfg[c].split && rt_multi_get_stats(cfg[c].r, &st) == 0)
                     for (int k = 0; k < st.workers; k++) {
                         share_rows[k] += st.w[k].y1 - st.w[k].y0;
-                        worker_ms[k] += st.w[k].ms;
+                        if (st.w[k].y1 > st.w[k].y0) {
+                            worker_ms[k] += st.w[k].ms;
+                            worker_frames[k]++;
+                        }
                     }
             }
             qsort(times, (size_t)frames, sizeof *times, cmp_double);
@@ -264,8 +272,12 @@ int main(int argc, char **argv) {
             best_ms[si][c] = med;
             printf("  %-22s %6.1f ms %6.1f ms %7.1f  ", cfg[c].name, med, p95, 1000.0 / med);
             for (int k = 0; cfg[c].split && k < st.workers; k++)
-                printf("%s %s %.0f%% %.1f ms", k ? " /" : "", st.w[k].name,
-                       100.0 * share_rows[k] / ((double)frames * h), worker_ms[k] / frames);
+            {
+                printf("%s %s %.0f%%", k ? " /" : "", st.w[k].name,
+                       100.0 * share_rows[k] / ((double)frames * h));
+                if (worker_frames[k]) printf(" %.1f ms", worker_ms[k] / worker_frames[k]);
+                if (st.w[k].benched) printf(" (left out)");
+            }
             printf("\n");
             fflush(stdout);
         }
@@ -280,7 +292,7 @@ int main(int argc, char **argv) {
                 if (cfg[c].run)
                 printf("  %-22s %.2f%% of pixels differ visibly from the CPU's\n",
                        cfg[c].name, differ_pct(img[0], img[c], n));
-        if (both && !only) {
+        if (both && !nonly) {
             int ci = -1, gi = -1;
             for (int c = 0; c < ncfg; c++) {
                 if (cfg[c].r == cpu) ci = c;
