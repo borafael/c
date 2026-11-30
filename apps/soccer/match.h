@@ -24,8 +24,8 @@
 #define TEAM_MIN        3
 #define TEAM_DEFAULT    5
 
-#define PLAYER_RADIUS   0.85f
-#define KEEPER_RADIUS   1.10f
+#define PLAYER_RADIUS   0.62f
+#define KEEPER_RADIUS   0.95f
 #define BALL_RADIUS     0.28f
 
 #define SIM_HZ          120
@@ -156,6 +156,8 @@ struct match {
     float        time;          /* total simulated seconds (for animation) */
     match_stats  stats;
     int          kicks;         /* ball releases so far */
+    int          pass_to;       /* pid a pass is on its way to, -1 none */
+    float        pass_time;     /* seconds since that pass */
     uint64_t     rng;
     struct physics_world *world;
     /* AI scratch: per-team think timers. */

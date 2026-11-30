@@ -186,6 +186,7 @@ void render_build(render_ctx *r, scene *s, const match *m) {
     add_goal(s, p, -1.0f, m_post, m_net);
 
     int m_ring = add_mat(s, (scene_color){255, 226, 60}, 0.0f, 1);
+    int m_ball_ring = add_mat(s, (scene_color){235, 40, 40}, 0.0f, 1);
 
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         const player *pl = &m->pl[i];
@@ -196,11 +197,24 @@ void render_build(render_ctx *r, scene *s, const match *m) {
         scene_add_sphere(s, (scene_sphere){.center = pl->pos, .radius = pl->radius, .material = mat});
     }
 
-    /* The human's player wears a ring on the grass. */
+    /* Rings on the grass: red under whoever has the ball (either side),
+     * yellow under the human's player when that's someone else. When your
+     * side wins the ball control jumps to the carrier, so the red ring is
+     * then also "you". */
+    float pulse = 0.04f * sinf(m->time * 6.0f);
+    int carrier = m->ball.state != BALL_FREE ? m->ball.carrier : -1;
+    if (carrier >= 0) {
+        const player *c = &m->pl[carrier];
+        scene_add_torus(s, (scene_torus){
+            .center = {c->pos.x, 0.05f, c->pos.z}, .axis = {0, 1, 0},
+            .major_radius = c->radius + 0.45f + pulse, .minor_radius = 0.12f, .material = m_ball_ring,
+        });
+    }
     for (int t = 0; t < 2; t++) {
         if (!m->team[t].human) continue;
-        const player *a = &m->pl[match_pid(m, t, m->team[t].active)];
-        float pulse = 0.04f * sinf(m->time * 6.0f);
+        int pid = match_pid(m, t, m->team[t].active);
+        if (pid == carrier) continue;
+        const player *a = &m->pl[pid];
         scene_add_torus(s, (scene_torus){
             .center = {a->pos.x, 0.05f, a->pos.z}, .axis = {0, 1, 0},
             .major_radius = a->radius + 0.35f + pulse, .minor_radius = 0.07f, .material = m_ring,

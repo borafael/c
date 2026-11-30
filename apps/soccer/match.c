@@ -25,9 +25,12 @@
 #define ORBIT_GAP        0.08f
 
 #define CAPTURE_MARGIN   0.18f
-#define KEEPER_HANDS     0.40f   /* extra reach inside the own box */
+#define KEEPER_HANDS     0.55f   /* extra reach inside the own box (dives) */
 #define KEEPER_CATCH     27.0f   /* faster shots are parried, not held */
 #define CONTROL_SPEED    7.5f    /* field players can't trap faster balls */
+#define PASS_AUTO_TIME   2.5f    /* receiver runs onto a pass by itself */
+#define PASS_CONTROL     15.0f   /* ... unless a team-mate played it (lofted
+                                  * passes drop in fast) */
 #define PROTECT_TIME     0.45f   /* fresh carrier can't be robbed */
 #define KICK_NO_CAPTURE  0.30f
 #define ROBBED_NO_CAPTURE 0.55f
@@ -71,7 +74,7 @@ static void pitch_for_size(pitch *p, int n) {
     float L = LEN[n] * grow, W = WID[n] * grow;
     p->half_len    = 0.5f * L;
     p->half_wid    = 0.5f * W;
-    /* Goals ~1.5x the old size: next to 1.7-2.2 m spheres a to-scale goal
+    /* Goals ~1.5x the old size: next to the sphere players a to-scale goal
      * left the keeper filling most of it. */
     p->goal_half_w = 3.4f + 0.25f * (float)(n - TEAM_MIN);
     p->goal_h      = 2.9f + 0.06f * (float)(n - TEAM_MIN);
@@ -164,7 +167,7 @@ static physics_world *create_world(const pitch *p) {
     c.ground           = 1;
     c.ground_y            = 0.0f;
     c.ground_restitution  = 0.55f;
-    c.ground_grip         = 0.92f;
+    c.ground_grip         = 0.92f;   /* per real bounce; rolling uses roll_friction */
     c.ground_settle_speed = 0.35f;
     c.roll_friction       = ROLL_FRICTION;
     c.sleep_speed         = 0.05f;
@@ -328,6 +331,7 @@ void match_restart(match *m) {
 /* ---------------------------------------------------------- Possession */
 
 static void give_ball(match *m, int pid) {
+    m->pass_to = -1;
     ball_t *b = &m->ball;
     player *p = &m->pl[pid];
     int stolen = b->state != BALL_FREE && b->carrier >= 0 && b->carrier != pid;
@@ -389,6 +393,7 @@ int match_kick(match *m, int pid, vector dir, float speed, float loft) {
     b->kick_vel = (vector){dir.x * (speed + 0.4f * run), loft, dir.z * (speed + 0.4f * run)};
     b->kick_angle = atan2f(dir.z, dir.x);
     b->state = BALL_WINDUP;
+    m->pass_to = -1;
     return 1;
 }
 
@@ -408,6 +413,11 @@ int match_pass_to(match *m, int from, int to) {
     if (loft > 0.0f) v0 *= 0.8f;
     if (!match_kick(m, from, d, v0, loft)) return 0;
     m->stats.passes++;
+    /* The human follows the ball to the receiver, who runs onto it on
+     * their own until it's trapped (see apply_human): steering them with
+     * the stick still held from aiming the pass would run them off. */
+    m->pass_to = to;
+    m->pass_time = 0.0f;
     team_t *tm = &m->team[a->team];
     if (tm->human) tm->active = r->index;
     return 1;
@@ -630,7 +640,9 @@ static void update_free(match *m, float dt) {
         float d = vector_magnitude(vector_sub(b->pos, p->pos));
         if (d > reach) continue;
         float rel = vector_magnitude(vector_sub(b->vel, p->vel));
-        if (!hands && rel > CONTROL_SPEED) continue;   /* bounces off instead */
+        int from_mate = b->last_touch >= 0 && b->last_touch != i &&
+                        m->pl[b->last_touch].team == p->team;
+        if (!hands && rel > (from_mate ? PASS_CONTROL : CONTROL_SPEED)) continue;   /* bounces off */
         if (hands && rel > KEEPER_CATCH) {               /* parried: bounces off */
             if (b->last_touch >= 0 && m->pl[b->last_touch].team != p->team && b->parried != m->kicks) {
                 m->stats.saves++;
@@ -670,6 +682,7 @@ int match_slide(match *m, int pid, vector dir) {
 
 /* The ball leaves its carrier (or is poked on) without a kick. */
 static void knock_loose(match *m, int by, vector vel) {
+    m->pass_to = -1;
     ball_t *b = &m->ball;
     if (b->state != BALL_FREE) {
         m->pl[b->carrier].no_capture = TACKLED_NO_CAPTURE;
@@ -759,9 +772,20 @@ static void apply_human(match *m, int team, const match_input *in, float dt) {
     player *p = &m->pl[pid];
     vector mv = flat(in->move);
     float ml = flat_len(mv);
-    p->want_dir = ml > 1e-3f ? vector_scale(mv, 1.0f / ml) : (vector){0, 0, 0};
-    p->want_speed = ml > 1.0f ? 1.0f : ml;
-    p->sprint = in->sprint;
+    if (m->pass_to == pid && m->pass_time < PASS_AUTO_TIME) {
+        /* A pass is on its way to you: run onto it automatically. */
+        vector at;
+        ai_intercept(m, pid, &at);
+        vector d = flat(vector_sub(at, p->pos));
+        float dl = flat_len(d);
+        p->want_dir = dl > 0.05f ? vector_scale(d, 1.0f / dl) : (vector){0, 0, 0};
+        p->want_speed = clampf(dl / 1.5f, 0.0f, 1.0f);
+        p->sprint = 0;
+    } else {
+        p->want_dir = ml > 1e-3f ? vector_scale(mv, 1.0f / ml) : (vector){0, 0, 0};
+        p->want_speed = ml > 1.0f ? 1.0f : ml;
+        p->sprint = in->sprint;
+    }
 
     if (b->carrier == pid && b->state == BALL_HELD) {
         if (in->shoot_held) m->charge = clampf(m->charge + dt / 0.9f, 0.0f, 1.0f);
@@ -808,11 +832,18 @@ void match_tick(match *m, const match_input *in) {
     const float dt = SIM_DT;
     m->time += dt;
     m->phase_time += dt;
+    m->pass_time += dt;
     ball_t *b = &m->ball;
 
     switch (m->phase) {
     case PHASE_KICKOFF:
-        if (m->phase_time >= KICKOFF_TIME) { m->phase = PHASE_PLAY; m->phase_time = 0.0f; }
+        /* The human taking the kickoff can start it early by playing the
+         * ball (otherwise the press would be swallowed by the countdown). */
+        if (m->phase_time >= KICKOFF_TIME ||
+            (in && m->team[m->kickoff_team].human && (in->pass || in->shoot_released))) {
+            m->phase = PHASE_PLAY;
+            m->phase_time = 0.0f;
+        }
         break;
     case PHASE_GOAL:
         if (m->phase_time >= GOAL_TIME) {
