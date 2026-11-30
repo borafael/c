@@ -13,7 +13,11 @@
  * --verify renders each frame locally too and counts pixels that
  * differ (exits 1 if any did). Remote and local results are identical
  * between machines running the same build on the same CPU architecture;
- * other pairs can differ in the last bit of some floats.
+ * other pairs can differ in the last bit of some floats, and a GPU
+ * differs a little more. For those, --tolerance PCT counts only visible
+ * differences (a colour channel off by more than 8/255, another object
+ * id, depth or normal off by more than 1e-3) and fails only if more than
+ * PCT% of the pixels have one.
  * --gbuffer also asks for the G-buffer (and checks it with --verify).
  */
 #include <math.h>
@@ -35,7 +39,7 @@ rt_renderer *rt_cpu_renderer_create_threads(int threads);
 static void usage(void) {
     fprintf(stderr,
         "usage: rtsplit [--spec SPEC] [--size WxH] [--frames N] [--every N]\n"
-        "               [--verify] [--gbuffer]\n"
+        "               [--verify [--tolerance PCT]] [--gbuffer]\n"
         "SPEC is a multi-renderer worker list, e.g. cpu,remote:HOST (default\n"
         "$RT_MULTI or cpu,opengl).\n");
 }
@@ -43,6 +47,7 @@ static void usage(void) {
 int main(int argc, char **argv) {
     const char *spec = NULL;
     int w = 640, h = 360, frames = 100, every = 10, verify = 0, want_gbuf = 0;
+    double tolerance = -1;   /* < 0: exact */
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--spec") && v) { spec = v; i++; }
@@ -53,6 +58,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--frames") && v) { frames = atoi(v); i++; }
         else if (!strcmp(a, "--every") && v) { every = atoi(v); i++; }
         else if (!strcmp(a, "--verify")) verify = 1;
+        else if (!strcmp(a, "--tolerance") && v) { tolerance = atof(v); verify = 1; i++; }
         else if (!strcmp(a, "--gbuffer")) want_gbuf = 1;
         else { usage(); return 2; }
     }
@@ -88,10 +94,25 @@ int main(int argc, char **argv) {
         if (verify) {
             rt_renderer_render(ref, s, cam, &vp, rpx, want_gbuf ? &rg : NULL);
             for (size_t i = 0; i < n; i++) {
-                int d = px[i] != rpx[i];
-                if (want_gbuf)
-                    d |= g.object_id[i] != rg.object_id[i] || g.depth[i] != rg.depth[i] ||
-                         memcmp(g.normal + 3 * i, rg.normal + 3 * i, 12) != 0;
+                int d;
+                if (tolerance < 0) {
+                    d = px[i] != rpx[i];
+                    if (want_gbuf)
+                        d |= g.object_id[i] != rg.object_id[i] || g.depth[i] != rg.depth[i] ||
+                             memcmp(g.normal + 3 * i, rg.normal + 3 * i, 12) != 0;
+                } else {
+                    d = 0;
+                    for (int sh = 0; sh < 24; sh += 8) {
+                        int c = (int)((px[i] >> sh) & 0xFF) - (int)((rpx[i] >> sh) & 0xFF);
+                        d |= c > 8 || c < -8;
+                    }
+                    if (want_gbuf) {
+                        d |= g.object_id[i] != rg.object_id[i] ||
+                             fabsf(g.depth[i] - rg.depth[i]) > 1e-3f * (1 + fabsf(rg.depth[i]));
+                        for (int k = 0; k < 3; k++)
+                            d |= fabsf(g.normal[3 * i + k] - rg.normal[3 * i + k]) > 1e-3f;
+                    }
+                }
                 bad += d;
             }
             bad_total += bad;
@@ -114,7 +135,10 @@ int main(int argc, char **argv) {
         }
     }
     printf("average %.1f ms/frame over %d frames", ms_total / frames, frames);
-    if (verify) printf(", %lld differing pixels in total", bad_total);
+    double bad_pct = 100.0 * (double)bad_total / ((double)n * (double)frames);
+    if (verify && tolerance < 0) printf(", %lld differing pixels in total", bad_total);
+    if (verify && tolerance >= 0)
+        printf(", %.3f%% of pixels differ visibly (tolerance %.3f%%)", bad_pct, tolerance);
     printf("\n");
 
     scene_camera_destroy(cam);
@@ -124,5 +148,6 @@ int main(int argc, char **argv) {
     free(px); free(rpx);
     free(g.object_id); free(g.depth); free(g.normal);
     free(rg.object_id); free(rg.depth); free(rg.normal);
-    return verify && bad_total ? 1 : 0;
+    if (!verify) return 0;
+    return tolerance < 0 ? (bad_total ? 1 : 0) : (bad_pct > tolerance ? 1 : 0);
 }

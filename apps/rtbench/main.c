@@ -17,25 +17,21 @@
  * CPU and GPU floating point differ slightly, so a small fraction of
  * pixels may differ; a large one means something is wrong.
  *
- * On a laptop with two GPUs the context may land on the integrated one;
- * the GL line at the top says which. On Linux with NVIDIA in hybrid mode:
- *
- *   __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia rtbench
+ * On a laptop with two GPUs it asks for the discrete one (NVIDIA PRIME
+ * offload, or DRI_PRIME=1), unless those variables are already set; the
+ * GL line at the top says which GPU it got.
  */
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_opengl.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-#include "gl_compat.h"
 #include "renderer.h"
 #include "sysinfo.h"
 #include "viewport.h"
 
 #include "../../libs/raytrace/tools/bench_scene.h"
+#include "../../libs/raytrace/tools/headless_gl.h"
 
 enum { MAX_CONFIGS = 8, MAX_SIZES = 8 };
 
@@ -156,42 +152,18 @@ int main(int argc, char **argv) {
 
     print_machine();
 
-    /* A hidden window only to own a GL 4.3 core context. Without a
-     * display (ssh, a container) SDL's offscreen driver gets one from EGL. */
-    SDL_Window *win = NULL;
-    SDL_GLContext ctx = NULL;
-    char why[256] = "";
-    for (int attempt = 0; attempt < 2 && !ctx; attempt++) {
-        if (attempt == 1) {
-            if (getenv("SDL_VIDEODRIVER")) break;
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, "offscreen");
-        }
-        if (SDL_Init(SDL_INIT_VIDEO) != 0) continue;
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-        win = SDL_CreateWindow("rtbench", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                               64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-        if (win) ctx = SDL_GL_CreateContext(win);
-        if (!ctx) {
-            if (!why[0]) snprintf(why, sizeof why, "%s", SDL_GetError());
-            if (win) SDL_DestroyWindow(win);
-            win = NULL;
-            SDL_Quit();
-        }
-    }
-    if (ctx) {
-        gl_compat_init((gl_compat_loader_fn)SDL_GL_GetProcAddress);
-        printf("GL       %s, %s\n", (const char *)glGetString(GL_RENDERER),
-               (const char *)glGetString(GL_VERSION));
-        const char *ren = (const char *)glGetString(GL_RENDERER);
-        if (ren && (strstr(ren, "llvmpipe") || strstr(ren, "softpipe")))
+    /* A GL 4.3 context with nothing on screen, on the discrete GPU if
+     * there are two (see tools/headless_gl.h). */
+    headless_gl hg;
+    int have_gl = headless_gl_open(&hg) == 0;
+    void *ctx = have_gl ? hg.ctx : NULL;
+    if (have_gl) {
+        printf("GL       %s, %s%s%s%s\n", hg.renderer, hg.version,
+               hg.picked[0] ? " (via " : "", hg.picked, hg.picked[0] ? ")" : "");
+        if (strstr(hg.renderer, "llvmpipe") || strstr(hg.renderer, "softpipe"))
             printf("         that's software GL on the CPU, not a GPU\n");
-        else if (ren && !strstr(ren, "NVIDIA") && !strstr(ren, "GeForce") && !strstr(ren, "RTX"))
-            printf("         not the NVIDIA GPU? in hybrid mode try:\n"
-                   "         __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia rtbench\n");
     } else {
-        printf("GL       no OpenGL 4.3 context (%s): CPU only\n", why[0] ? why : SDL_GetError());
+        printf("GL       no OpenGL 4.3 context (%s): CPU only\n", hg.why);
 #if defined(__APPLE__)
         printf("         macOS stops at OpenGL 4.1, without compute shaders\n");
 #else
@@ -328,8 +300,6 @@ int main(int argc, char **argv) {
         if (cfg[c].split) rt_renderer_destroy(cfg[c].r);
     rt_renderer_destroy(gl);
     rt_renderer_destroy(cpu);
-    if (ctx) SDL_GL_DeleteContext(ctx);
-    if (win) SDL_DestroyWindow(win);
-    SDL_Quit();
+    headless_gl_close(&hg);
     return 0;
 }

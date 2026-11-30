@@ -71,7 +71,7 @@ TESTS += tests/check_scene_bvh
 
 check_PROGRAMS += tests/check_multi
 tests_check_multi_SOURCES = tests/check_multi.c tests/test_scenes.h
-EXTRA_DIST = tests/gl_multi_check.c
+EXTRA_DIST = tests/gl_multi_check.c tools/headless_gl.h
 tests_check_multi_CFLAGS  = $(CHECK_CFLAGS) \
                             -I$(srcdir) \
                             -I$(top_srcdir)/libs/math \
