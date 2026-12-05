@@ -17,6 +17,11 @@
  *                   `softening`; optional reflective boundary sphere.
  *                   (apps/nbody)
  *   Falling         uniform downward gravity (`fall_gravity`, along -y).
+ *   Planets         static solid spheres with their own gravity: every
+ *                   dynamic body is pulled toward each (surface gravity
+ *                   g, falling off as 1/d^2, summed) and lands, rolls and
+ *                   sleeps on their surfaces like on the ground, along the
+ *                   surface normal. (apps/planetoid)
  *   Collisions      spheres bounce off a ground plane (with grip, rolling
  *                   friction and sleep), the vertical walls of a box,
  *                   vertical columns, static axis-aligned boxes (whose
@@ -70,12 +75,28 @@ typedef struct {
     float  restitution;
 } physics_box;
 
+/**
+ * A planet: a static solid sphere that pulls every dynamic body toward its
+ * centre with `gravity` * (radius / distance)^2 (so `gravity` is the pull
+ * at its surface). Bodies land on it as on the ground: restitution here,
+ * the config's ground_settle_speed, ground_grip (on impacts only),
+ * roll_friction, roll_resistance and sleep_speed. Its pull applies whether or not
+ * collisions are on.
+ */
+typedef struct {
+    vector center;
+    float  radius;
+    float  gravity;
+    float  restitution;
+} physics_planet;
+
 typedef enum {
     PHYSICS_CONTACT_GROUND, /* other = -1 */
     PHYSICS_CONTACT_WALL,   /* other = 0 +x, 1 -x, 2 +z, 3 -z */
     PHYSICS_CONTACT_COLUMN, /* other = column index */
     PHYSICS_CONTACT_BODY,   /* other = the other body's ID */
     PHYSICS_CONTACT_BOX,    /* other = box index */
+    PHYSICS_CONTACT_PLANET, /* other = planet index; normal = its surface normal */
 } physics_contact_kind;
 
 /**
@@ -126,6 +147,12 @@ typedef struct {
     float ground_grip;         /* Fraction of horizontal speed kept per impact */
     float ground_settle_speed; /* Impacts slower than this stop dead */
     float roll_friction;       /* 1/s, horizontal damping while on the ground */
+    float roll_resistance;     /* Planets only: rolling slows by this x the pull
+                                * pressing the body into the surface (m/s^2 per
+                                * m/s^2), and a body only sleeps when the pull
+                                * along the surface is weaker than that. Without
+                                * it a sideways pull (another planet: a tide)
+                                * keeps balls rolling forever. 0 = off */
     float sleep_speed;         /* Rolling slower than this: body sleeps */
     int   walls;               /* Non-zero: vertical walls bounding x and z */
     float wall_min_x, wall_max_x, wall_min_z, wall_max_z;
@@ -134,6 +161,8 @@ typedef struct {
     int   column_count;
     const physics_box *boxes;      /* Copied at create; may be NULL */
     int   box_count;
+    const physics_planet *planets; /* Copied at create; may be NULL */
+    int   planet_count;
 
     /* Adaptive substeps: no body moves more than this per substep. 0 = one
      * substep per advance. */
@@ -248,6 +277,12 @@ void physics_world_set_mass(physics_world *world, int id, float mass);
  * Enabling resets its age and wakes it.
  */
 void physics_world_set_enabled(physics_world *world, int id, int enabled);
+
+/**
+ * The summed pull of every planet at point p (zero without planets).
+ * What a dynamic body there accelerates by, besides fall_gravity.
+ */
+vector physics_world_planet_gravity(const physics_world *world, vector p);
 
 /**
  * Push a circle of radius `r` at p (x, z) out of every column it overlaps.

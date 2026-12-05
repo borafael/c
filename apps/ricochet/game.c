@@ -349,6 +349,8 @@ static void on_contact(void *user, physics_world *w, const physics_contact *c) {
     case PHYSICS_CONTACT_COLUMN:
         if (imp > 1.2f) play_at(g, SFX_WALL, bp, fminf(1.0f, imp / 18.0f), frange(0.75f, 0.85f));
         break;
+    case PHYSICS_CONTACT_PLANET:   /* Ricochet's world has no planets */
+        break;
     case PHYSICS_CONTACT_BOX:
         if (c->normal.y > 0.99f) {              /* landed on top: like the floor */
             g->shot_by[k] = 0;
