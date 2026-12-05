@@ -1,5 +1,7 @@
 bin_PROGRAMS = soccer
 soccer_SOURCES = main.c \
+                 app.c app.h \
+                 ui.c ui.h menu.c menu.h \
                  match.c match.h \
                  ai.c \
                  render.c render.h \

@@ -323,7 +323,7 @@ void render_camera(render_ctx *r, scene_camera *cam, const match *m, float dt) {
 static uint32_t argb(uint32_t rgb) { return 0xFF000000u | rgb; }
 
 void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
-                int show_help) {
+                int flags) {
     (void)r;
     hud_target t = {px, w, h};
     int sc = w >= 900 ? 3 : (w >= 480 ? 2 : 1);
@@ -366,7 +366,9 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
         hud_text(t, x, 6 * sc, buf, sc, 0xFFD0D0D0);
     }
 
-    if (m->phase == PHASE_GOAL) {
+    if (flags & HUD_NO_BANNERS) {
+        /* the menu covers the middle of the screen */
+    } else if (m->phase == PHASE_GOAL) {
         int big = sc * 3;
         if (m->cfg.practice && m->last_scorer_team == 1) {
             hud_text_center(t, h / 3, "OWN GOAL", big, 0xFFFFFFFF);
@@ -385,7 +387,6 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
         snprintf(buf, sizeof buf, "%s %d - %d %s", home->code, m->team[0].score,
                  m->team[1].score, away->code);
         hud_text_center(t, h / 3 + 30 * sc, buf, sc * 2, 0xFFFFFFFF);
-        hud_text_center(t, h / 3 + 50 * sc, "R TO PLAY AGAIN", sc, 0xFFD0D0D0);
     }
 
     /* Shot power. */
@@ -398,9 +399,9 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
         hud_rect(t, bx, by, (int)(bw2 * m->charge), bh, col);
     }
 
-    if (show_help) {
+    if (flags & HUD_HELP) {
         const char *l1 = "WASD MOVE  SHIFT SPRINT  J PASS  K HOLD SHOOT  SPACE SLIDE  L SWITCH";
-        const char *l2 = "C CAMERA  M PRACTICE  P PAUSE  R RESTART  TAB CPU/GPU  - = RES";
+        const char *l2 = "ESC MENU  C CAMERA  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
         int s1 = sc > 1 ? sc - 1 : 1;
         hud_blend_rect(t, 0, h - 22 * s1, w, 22 * s1, 0x000000, 0.45f);
         hud_text_center(t, h - 19 * s1, l1, s1, 0xFFFFFFFF);
