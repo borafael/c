@@ -15,7 +15,11 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   / sleep, box walls, vertical columns, kinematic
 │   │                     #   bodies, static axis-aligned boxes whose tops act
 │   │                     #   like the ground, sphere-sphere impulses, adaptive
-│   │                     #   substeps, contact callback; ricochet) + CHECK tests
+│   │                     #   substeps, contact callback; ricochet) and planets
+│   │                     #   (static spheres with surface gravity, summed 1/d^2
+│   │                     #   pull, ground-like landing along the normal, grip on
+│   │                     #   impacts only, roll_resistance so tides can't keep
+│   │                     #   balls rolling; planetoid) + CHECK tests
 │   ├── scene/            # Renderer-agnostic scene description (materials,
 │   │                     #   primitives, meshes, nodes, skins, animations,
 │   │                     #   camera) + OBJ/MTL loader + FBX loader (vendored
@@ -141,17 +145,66 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   merged into primitives; per-frame camera-
 │   │                     #   footprint culling. --shot out.ppm renders a
 │   │                     #   headless screenshot (CPU backend, no window).
-│   └── bestiary/         # Gallery of eldritch / sci-fi horror entities, each a
-│                         #   handful of primitives on a plinth (Ophan,
-│                         #   Yog-Sothoth, Cthulhu, Shoggoth, Elder Thing,
-│                         #   Yithian, Haunter, Azathoth, Colour Out of Space,
-│                         #   Mi-Go, Hound of Tindalos, Dhole, Star Vampire,
-│                         #   Returned Probe, Last Astronaut). One pure
-│                         #   build(scene, t, cam) per creature in
-│                         #   creatures.c; kit.c holds capsule-chain
-│                         #   tentacles + per-frame eye textures that track
-│                         #   the camera. Azathoth lenses via a black hole
-│                         #   (heavy — L toggles).
+│   ├── bestiary/         # Gallery of eldritch / sci-fi horror entities, each a
+│   │                     #   handful of primitives on a plinth (Ophan,
+│   │                     #   Yog-Sothoth, Cthulhu, Shoggoth, Elder Thing,
+│   │                     #   Yithian, Haunter, Azathoth, Colour Out of Space,
+│   │                     #   Mi-Go, Hound of Tindalos, Dhole, Star Vampire,
+│   │                     #   Returned Probe, Last Astronaut). One pure
+│   │                     #   build(scene, t, cam) per creature in
+│   │                     #   creatures.c; kit.c holds capsule-chain
+│   │                     #   tentacles + per-frame eye textures that track
+│   │                     #   the camera. Azathoth lenses via a black hole
+│   │                     #   (heavy — L toggles).
+│   └── planetoid/        # FPS on little planets (docs/ideas/planetoid/), milestones 1-2:
+│                         #   walk a sphere and launch between planets. Up = away
+│                         #   from the owner planet's centre; heading parallel-
+│                         #   transported so straight ahead is a great circle.
+│                         #   Sticky ownership: only the owner pulls; in the air
+│                         #   another planet takes over inside its capture shell
+│                         #   (2.2 r) when it pulls 1.25x harder; landing also
+│                         #   takes over. The view frame rides along with the
+│                         #   ground and closes any leftover (after a handoff)
+│                         #   at a limited rate, look fixed, turning about the
+│                         #   eye. SPACE hop / one air burst; hold RMB or E to
+│                         #   charge a launch (capped at 0.8x escape speed;
+│                         #   SPACE or Q cancels), dotted arc = world_predict
+│                         #   (the real sim run ahead). Scene is spheres only
+│                         #   for now (matte, checker / stripe textures, no
+│                         #   tori, cones, reflections: ~12 ms CPU at 384x240);
+│                         #   capture shells are 2D HUD circles projected like
+│                         #   the tracer projects (vertical FOV).
+│                         #   world_plan_launch grid-searches a robust launch to
+│                         #   a planet (tests, --script hop). gun.c: LMB fires
+│                         #   slow (14 m/s) balls in a libs/physics world with
+│                         #   the planets as gravity sources (they curve, a level
+│                         #   shot comes back round in one Kepler period), props
+│                         #   as kinematic spheres, walk into balls to pick them
+│                         #   up, escapees dropped back on home. Kept out of
+│                         #   world.c so world_predict's copies stay cheap.
+│                         #   Milestone 4, enemies: same rules for all. The world
+│                         #   holds agents (w->pl aliases ag[0], you); bots drive
+│                         #   the others through the same input. Each agent is a
+│                         #   kinematic body in the ball physics: a ball faster
+│                         #   than 5 m/s hurts (1.2 HP per m/s) and shoves whoever
+│                         #   it hits, its shooter too after 0.35 s; slower ones
+│                         #   are pickups for anyone. One pool (100 balls per
+│                         #   agent); death drops what you carried, respawn empty-
+│                         #   handed. Balls untouched for 20 s drop onto the planet
+│                         #   below. Shots don't carry the shooter's velocity and
+│                         #   converge on the crosshair 12 m out (gun_shot, used
+│                         #   by the bots too). bot.c aims by flying candidate
+│                         #   shots through the real gravity (leading the target),
+│                         #   bursts, gathers, plans coarse launches to the
+│                         #   target's planet; --skill 0..1 (default 0.35) sets aim
+│                         #   error, turn rate, reaction, burst size and rests. game.c: deaths, kill credit,
+│                         #   respawns, kill feed. world/gun/game CHECK-tested
+│                         #   (tests/check_world.c, check_gun.c, check_game.c);
+│                         #   app.c window / input; render.c star sky, scene,
+│                         #   agents, HUD (F3 debug); headless.c --shot [--script
+│                         #   walk|hop|shoot|fight] (fight: you're a bot too;
+│                         #   prints each agent's score), --bench. --enemies N,
+│                         #   --bot.
 ├── scripts/              # build-windows.sh (MinGW cross-compile, all apps), Blender sprite tools
 └── docs/                 # slice-sprite-guide.md, ideas/, plans/, superpowers/
 ```
@@ -180,7 +233,7 @@ scripts/build-windows.sh             # produces build/win64/<app>/
 scripts/build-windows.sh --clean     # wipe build/win64-build first
 ```
 
-Builds every app in the `APPS` array (currently: `anim`, `barrier`, `bestiary`, `bloom`, `comic`, `crt`, `halftone`, `mech`, `mirrors`, `nbody`, `orb`, `pixelart`, `ricochet`, `rlyeh`, `room`, `rtdemo`, `showcase`, `toon`). Requires `gcc-mingw-w64-x86-64-posix` (Linux) or `brew install mingw-w64 gnu-sed` (macOS — libtool's wrapper generation needs GNU sed, which the script picks up as `gsed`) and `deps/SDL2-2.30.11/x86_64-w64-mingw32/`. Each app gets its own staged dir with the `.exe`, `SDL2.dll`, `libwinpthread-1.dll`, and any per-app asset directories. `bloom`, `comic`, `crt`, `halftone`, `pixelart`, `showcase`, and `toon` are listed in `SHARED_VALKYRIE_APPS` so the script also copies `apps/mech/assets/valkyrie.{obj,mtl}` next to their EXEs. The script does an out-of-tree build under `build/win64-build/`, so an in-tree Linux build (if any) must be `make distclean`'d first.
+Builds every app in the `APPS` array (currently: `anim`, `barrier`, `bestiary`, `bloom`, `comic`, `crt`, `halftone`, `mech`, `mirrors`, `nbody`, `orb`, `pixelart`, `planetoid`, `ricochet`, `rlyeh`, `room`, `rtdemo`, `showcase`, `toon`). Requires `gcc-mingw-w64-x86-64-posix` (Linux) or `brew install mingw-w64 gnu-sed` (macOS — libtool's wrapper generation needs GNU sed, which the script picks up as `gsed`) and `deps/SDL2-2.30.11/x86_64-w64-mingw32/`. Each app gets its own staged dir with the `.exe`, `SDL2.dll`, `libwinpthread-1.dll`, and any per-app asset directories. `bloom`, `comic`, `crt`, `halftone`, `pixelart`, `showcase`, and `toon` are listed in `SHARED_VALKYRIE_APPS` so the script also copies `apps/mech/assets/valkyrie.{obj,mtl}` next to their EXEs. The script does an out-of-tree build under `build/win64-build/`, so an in-tree Linux build (if any) must be `make distclean`'d first.
 
 ## Running
 
@@ -214,6 +267,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
+./apps/planetoid/planetoid               # Little planets (WASD + mouse, hold LMB fire, SPACE hop / air burst, hold RMB or E to charge a launch (SPACE or Q cancels), SHIFT sprint, F3 debug, V res, B bloom, R restart, ESC mouse/quit; --enemies N, --bot, --skill S; --shot out.ppm [--script walk|hop|shoot|fight] [--sim S] [--size WxH], --bench N)
 ./apps/lowspec/lowspec --threads 1       # Headless CPU-raytrace bench (no SDL); --res, --interlace, --out
 ```
 
