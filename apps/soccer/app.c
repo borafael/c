@@ -22,6 +22,16 @@
 #include <stdlib.h>
 #include <time.h>
 
+/* Hybrid laptops (an integrated GPU plus an NVIDIA / AMD discrete one)
+ * give a program the integrated GPU unless the executable asks for the
+ * fast one. These exported symbols are how it asks on Windows; on Linux
+ * the driver decides (PRIME offload: prime-run, or
+ * __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia). */
+#ifdef _WIN32
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 #define INIT_WINDOW_W 1280
 #define INIT_WINDOW_H 720
 #define FOV (M_PI / 3.4f)
@@ -35,6 +45,7 @@
 typedef struct {
     SDL_Window   *window;
     SDL_GLContext gl_ctx;
+    char          gpu[96];         /* GL_RENDERER, shown in the title bar */
     int           window_w, window_h;
     rt_renderer  *cpu_rnd, *gpu_rnd, *active;
     GLuint        tex, fbo;
@@ -390,6 +401,10 @@ static int open_window(app *a) {
     SDL_GetWindowSize(a->window, &a->window_w, &a->window_h);
     SDL_GL_SetSwapInterval(1);
     gl_compat_init((gl_compat_loader_fn)SDL_GL_GetProcAddress);
+    /* Which GPU the context (and so the OpenGL backend) really runs on. */
+    const char *gpu = (const char *)glGetString(GL_RENDERER);
+    snprintf(a->gpu, sizeof a->gpu, "%s", gpu ? gpu : "unknown GPU");
+    fprintf(stderr, "GL: %s (%s)\n", a->gpu, (const char *)glGetString(GL_VERSION));
     return 1;
 }
 
@@ -485,10 +500,11 @@ int run_app(const app_options *o) {
         fps_frames++;
         if (now - fps_last >= 1000) {
             const match *m = a.m;
-            snprintf(title, sizeof title, "Sphere Soccer  %s %d - %d %s | %s %d FPS (%.1f ms, %dx%d)",
+            snprintf(title, sizeof title, "Sphere Soccer  %s %d - %d %s | %s%s%s %d FPS (%.1f ms, %dx%d)",
                      country_get(m->team[0].country)->code, m->team[0].score,
                      m->team[1].score, country_get(m->team[1].country)->code,
-                     rt_renderer_name(a.active), fps_frames,
+                     rt_renderer_name(a.active), a.active == a.gpu_rnd ? " on " : "",
+                     a.active == a.gpu_rnd ? a.gpu : "", fps_frames,
                      fps_frames ? render_ms / fps_frames : 0.0, a.render_w, a.render_h);
             SDL_SetWindowTitle(a.window, title);
             fps_frames = 0;
