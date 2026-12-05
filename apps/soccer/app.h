@@ -1,0 +1,19 @@
+#ifndef SOCCER_APP_H
+#define SOCCER_APP_H
+
+#include "match.h"
+#include "render.h"
+
+/* The windowed game: title / play / pause / options / full-time screens
+ * and their input. main.c parses the command line into this. */
+typedef struct {
+    match_config mc;
+    cam_mode     cam;
+    int          prefer_gpu;
+    int          fullscreen;
+    int          no_menu;      /* skip the title: straight into the match */
+} app_options;
+
+int run_app(const app_options *o);
+
+#endif

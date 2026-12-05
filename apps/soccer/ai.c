@@ -1,0 +1,364 @@
+/* Computer players. Each tick ai_think writes a player's intent
+ * (want_dir / want_speed / sprint) and, for the carrier, may start a
+ * pass or a shot. Decisions that would jitter if re-taken every tick
+ * (carrier choices) run on a short per-player think timer.
+ *
+ * Shape of the team:
+ *   - one player presses the ball (the one who gets there soonest), a
+ *     second covers goal-side when the rivals have it;
+ *   - everyone else holds a formation slot that slides with the ball and
+ *     pushes up when the team is in possession;
+ *   - team-mates keep clear of their own carrier, since touching the
+ *     orbiting ball would steal it (friendly fire is on). */
+
+#include "match.h"
+
+#include <math.h>
+#include <stddef.h>
+
+#define THINK_INTERVAL  0.12f
+#define MATE_CLEARANCE  3.6f
+#define PRESSURE_DIST   2.8f
+#define LANE_CLEAR      1.3f
+#define SLIDE_CHANCE    0.7f     /* per second while in range of a carrier */
+#define SLIDE_AIM_ERR   0.45f    /* radians, either side */
+
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static vector flat(vector v) { return (vector){v.x, 0.0f, v.z}; }
+static float flat_len(vector v) { return sqrtf(v.x * v.x + v.z * v.z); }
+static float flat_dist(vector a, vector b) { return flat_len(vector_sub(a, b)); }
+
+static vector dir_to(vector from, vector to) {
+    vector d = flat(vector_sub(to, from));
+    float l = flat_len(d);
+    return l > 1e-4f ? vector_scale(d, 1.0f / l) : (vector){0, 0, 0};
+}
+
+/* Drive toward a point, easing off as we arrive. */
+static void seek(player *p, vector target, float urgency) {
+    float d = flat_dist(p->pos, target);
+    p->want_dir = dir_to(p->pos, target);
+    p->want_speed = clampf(d / 2.5f, 0.0f, 1.0f) * urgency;
+}
+
+static float seg_dist(vector p, vector a, vector b) {
+    vector ab = flat(vector_sub(b, a)), ap = flat(vector_sub(p, a));
+    float l2 = vector_dot(ab, ab);
+    float t = l2 > 1e-6f ? clampf(vector_dot(ap, ab) / l2, 0.0f, 1.0f) : 0.0f;
+    return flat_len(vector_sub(ap, vector_scale(ab, t)));
+}
+
+/* Closest rival to the segment a-b (how open a passing / shooting lane is). */
+static float lane_open(match *m, int team, vector a, vector b, int skip_keeper) {
+    float best = 1e9f;
+    for (int i = skip_keeper ? 1 : 0; i < m->n_per_team; i++) {
+        player *o = match_player(m, 1 - team, i);
+        if (o->absent) continue;
+        float d = seg_dist(o->pos, a, b) - o->radius;
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+static float nearest_rival(match *m, int team, vector at, int *who) {
+    float best = 1e9f;
+    for (int i = 0; i < m->n_per_team; i++) {
+        if (match_player(m, 1 - team, i)->absent) continue;
+        float d = flat_dist(match_player(m, 1 - team, i)->pos, at);
+        if (d < best) { best = d; if (who) *who = i; }
+    }
+    return best;
+}
+
+/* ------------------------------------------------------- Interception */
+
+float ai_intercept(const match *m, int pid, vector *at) {
+    const player *p = &m->pl[pid];
+    const ball_t *b = &m->ball;
+    float speed = p->role == ROLE_GK ? 5.6f : 6.2f;
+    float reach = p->radius + BALL_RADIUS;
+    if (b->state != BALL_FREE) {
+        *at = b->pos;
+        return fmaxf(flat_dist(p->pos, b->pos) - reach, 0.0f) / speed;
+    }
+    /* Free ball: exponential roll-out, sampled every 0.1 s. */
+    const float k = 0.55f;
+    for (int i = 1; i <= 30; i++) {
+        float t = 0.1f * (float)i;
+        float s = (1.0f - expf(-k * t)) / k;
+        vector q = {b->pos.x + b->vel.x * s, BALL_RADIUS, b->pos.z + b->vel.z * s};
+        float lim_x = m->p.half_len + m->p.margin, lim_z = m->p.half_wid + m->p.margin;
+        q.x = clampf(q.x, -lim_x, lim_x);
+        q.z = clampf(q.z, -lim_z, lim_z);
+        float need = fmaxf(flat_dist(p->pos, q) - reach, 0.0f) / speed + 0.1f;
+        if (need <= t) { *at = q; return t; }
+    }
+    float s = 1.0f / k;
+    *at = (vector){b->pos.x + b->vel.x * s, BALL_RADIUS, b->pos.z + b->vel.z * s};
+    at->x = clampf(at->x, -(m->p.half_len + m->p.margin), m->p.half_len + m->p.margin);
+    at->z = clampf(at->z, -(m->p.half_wid + m->p.margin), m->p.half_wid + m->p.margin);
+    return 3.0f + flat_dist(p->pos, *at) / speed;
+}
+
+/* Team's outfield player who reaches the ball first (and second). */
+static void chasers(match *m, int team, int *first, int *second) {
+    float t1 = 1e9f, t2 = 1e9f;
+    *first = *second = -1;
+    for (int i = 1; i < m->n_per_team; i++) {
+        int pid = match_pid(m, team, i);
+        if (pid == m->ball.carrier || m->pl[pid].absent) continue;
+        vector at;
+        float t = ai_intercept(m, pid, &at);
+        if (t < t1) { t2 = t1; *second = *first; t1 = t; *first = pid; }
+        else if (t < t2) { t2 = t; *second = pid; }
+    }
+}
+
+/* ---------------------------------------------------------- Formation */
+
+static int team_has_ball(const match *m, int team) {
+    return m->ball.carrier >= 0 && m->pl[m->ball.carrier].team == team;
+}
+
+static vector formation_spot(match *m, const player *p) {
+    float d = team_dir(p->team);
+    float bx = clampf(m->ball.pos.x * d / m->p.half_len, -1.0f, 1.0f);
+    float bz = clampf(m->ball.pos.z / m->p.half_wid, -1.0f, 1.0f);
+    float push = team_has_ball(m, p->team) ? 0.14f : -0.10f;
+    if (p->role == ROLE_FWD && team_has_ball(m, p->team)) push += 0.12f;
+    float tx = clampf(p->home.x * 0.6f + bx * 0.42f + push, -0.88f, 0.9f);
+    /* Defenders never sit higher than the ball when defending. */
+    if (p->role == ROLE_DEF && !team_has_ball(m, p->team)) tx = fminf(tx, bx - 0.05f);
+    float tz = clampf(p->home.z * 0.85f + bz * 0.28f, -0.9f, 0.9f);
+    return (vector){tx * m->p.half_len * d, p->radius, tz * m->p.half_wid};
+}
+
+/* -------------------------------------------------------------- Passes */
+
+int ai_pick_receiver(match *m, int pid, vector prefer, int require_open) {
+    player *a = &m->pl[pid];
+    float d = team_dir(a->team);
+    float pl = flat_len(prefer);
+    int best = -1;
+    float best_s = -1e9f;
+    for (int i = 0; i < m->n_per_team; i++) {
+        int tid = match_pid(m, a->team, i);
+        if (tid == pid || m->pl[tid].absent) continue;
+        player *t = &m->pl[tid];
+        float dist = flat_dist(a->pos, t->pos);
+        if (dist < 3.5f || dist > 1.6f * m->p.half_len) continue;
+        vector to = dir_to(a->pos, t->pos);
+        float align = pl > 1e-3f ? vector_dot(to, vector_scale(prefer, 1.0f / pl)) : 0.0f;
+        if (pl > 1e-3f && align < 0.3f) continue;
+        float lane = lane_open(m, a->team, a->pos, t->pos, 0);
+        if (require_open && lane < LANE_CLEAR) continue;
+        float fwd = (t->pos.x - a->pos.x) * d / m->p.half_len;
+        float space = fminf(nearest_rival(m, a->team, t->pos, NULL), 8.0f);
+        float s = 2.0f * fwd + 0.25f * space + 0.4f * fminf(lane, 4.0f) - 0.03f * dist + 3.0f * align;
+        if (t->role == ROLE_GK) s -= 3.0f;
+        if (s > best_s) { best_s = s; best = tid; }
+    }
+    return best;
+}
+
+/* ------------------------------------------------------------- Roles */
+
+static void think_carrier(match *m, int pid, float dt) {
+    player *p = &m->pl[pid];
+    ball_t *b = &m->ball;
+    if (b->state != BALL_HELD) { p->want_speed = 0.3f; return; }
+    float d = team_dir(p->team);
+    vector goal = match_attack_goal(m, p->team);
+    float dg = flat_dist(p->pos, goal);
+    float pressure = nearest_rival(m, p->team, p->pos, NULL);
+
+    m->think[pid] -= dt;
+    if (m->think[pid] <= 0.0f) {
+        m->think[pid] = THINK_INTERVAL;
+        float range = clampf(0.62f * m->p.half_len, 9.0f, 32.0f);
+        int angle_ok = fabsf(p->pos.z) < m->p.half_wid * 0.75f;
+        if (dg < range && angle_ok) {
+            /* Aim at the corner the keeper is furthest from. */
+            player *gk = match_player(m, 1 - p->team, 0);
+            float aim = gk->absent ? (match_rand(m) < 0.5f ? -0.8f : 0.8f)
+                                   : (gk->pos.z > 0.0f ? -0.8f : 0.8f);
+            vector tgt = {goal.x, 0, aim * m->p.goal_half_w};
+            float lane = lane_open(m, p->team, p->pos, tgt, 1);
+            float close = 1.0f - dg / range;
+            float chance = lane > 0.6f ? 0.35f + 0.6f * close : 0.08f + 0.3f * close;
+            if (match_rand(m) < chance) {
+                match_shoot(m, pid, aim, clampf(0.45f + 0.5f * (dg / range), 0.0f, 1.0f));
+                return;
+            }
+        }
+        /* Every possession gets its own patience. */
+        float patience = 0.9f + 1.8f * match_rand(m);
+        /* With open grass ahead, keep running: patience only runs out
+         * once someone is closing in (or after a long time on the ball). */
+        int impatient = b->held_time > (pressure < 8.0f ? patience : 3.0f * patience);
+        if ((pressure < PRESSURE_DIST && match_rand(m) < 0.55f) || impatient) {
+            int to = ai_pick_receiver(m, pid, (vector){0, 0, 0}, 1);
+            if (to >= 0) {
+                match_pass_to(m, pid, to);
+                return;
+            }
+        }
+    }
+
+    /* Dribble at goal, bending away from rivals in front. */
+    vector want = dir_to(p->pos, (vector){goal.x - d * 2.0f, 0, goal.z * 0.5f});
+    for (int i = 0; i < m->n_per_team; i++) {
+        player *o = match_player(m, 1 - p->team, i);
+        if (o->absent) continue;
+        vector off = flat(vector_sub(p->pos, o->pos));
+        float l = flat_len(off);
+        if (l > 6.0f || l < 1e-3f) continue;
+        float ahead = -vector_dot(vector_scale(off, 1.0f / l), want);
+        if (ahead < -0.2f) continue;
+        want = vector_add(want, vector_scale(off, (6.0f - l) / (6.0f * l) * 1.4f));
+    }
+    /* Don't dribble into the boards. */
+    float lz = m->p.half_wid - 2.0f;
+    if (p->pos.z >  lz) want.z -= (p->pos.z - lz) * 0.6f;
+    if (p->pos.z < -lz) want.z -= (p->pos.z + lz) * 0.6f;
+    p->want_dir = dir_to((vector){0, 0, 0}, want);
+    p->want_speed = 1.0f;
+}
+
+static void think_keeper(match *m, int pid, float dt) {
+    player *p = &m->pl[pid];
+    ball_t *b = &m->ball;
+    float d = team_dir(p->team);
+    vector goal = {-d * m->p.half_len, 0, 0};
+
+    if (b->carrier == pid) {
+        if (b->state != BALL_HELD) return;
+        p->want_speed = 0.0f;
+        if (b->held_time > 0.9f) {
+            int to = ai_pick_receiver(m, pid, (vector){0, 0, 0}, 1);
+            if (to >= 0) match_pass_to(m, pid, to);
+            else match_kick(m, pid, (vector){d, 0, (match_rand(m) - 0.5f) * 0.8f}, 19.0f, 6.5f);
+        }
+        (void)dt;
+        return;
+    }
+
+    /* Claim loose balls in the box if no team-mate is clearly closer. */
+    if (b->state == BALL_FREE && match_in_own_box(m, p->team, b->pos)) {
+        vector at;
+        float mine = ai_intercept(m, pid, &at);
+        int c1, c2;
+        chasers(m, p->team, &c1, &c2);
+        vector tmp;
+        float theirs = c1 >= 0 ? ai_intercept(m, c1, &tmp) : 1e9f;
+        if (mine <= theirs + 0.3f) {
+            seek(p, at, 1.0f);
+            p->want_speed = 1.0f;
+            p->sprint = 1;
+            return;
+        }
+    }
+    /* Rival dribbling into the box: come out and smother it. */
+    if (b->carrier >= 0 && m->pl[b->carrier].team != p->team &&
+        match_in_own_box(m, p->team, b->pos) && flat_dist(p->pos, b->pos) < 7.0f) {
+        seek(p, b->pos, 1.0f);
+        p->want_speed = 1.0f;
+        return;
+    }
+
+    /* Default: on the line between ball and goal centre, coming off the
+     * line as the ball gets closer. */
+    vector to_ball = flat(vector_sub(b->pos, goal));
+    float dist = flat_len(to_ball);
+    float off = clampf(0.14f * dist, 0.8f, m->p.box_depth * 0.45f);
+    vector spot = dist > 1e-3f ? vector_add(goal, vector_scale(to_ball, off / dist))
+                               : (vector){goal.x + d * off, 0, 0};
+    spot.z = clampf(spot.z, -m->p.goal_half_w * 0.9f, m->p.goal_half_w * 0.9f);
+    if (spot.x * d < -m->p.half_len + 0.6f) spot.x = d * (-m->p.half_len + 0.6f);
+
+    /* A shot on the way: get across to where it crosses our line. */
+    if (b->state == BALL_FREE && b->vel.x * d < -7.0f) {
+        float t = (spot.x - b->pos.x) / b->vel.x;
+        if (t > 0.0f && t < 1.5f) {
+            float z = b->pos.z + b->vel.z * t;
+            if (fabsf(z) < m->p.goal_half_w + 1.0f) {
+                spot.z = clampf(z, -m->p.goal_half_w, m->p.goal_half_w);
+                p->sprint = 1;
+            }
+        }
+    }
+    spot.y = p->radius;
+    seek(p, spot, 1.0f);
+}
+
+void ai_think(match *m, int pid, float dt) {
+    player *p = &m->pl[pid];
+    ball_t *b = &m->ball;
+    p->sprint = 0;
+    if (p->role == ROLE_GK) { think_keeper(m, pid, dt); return; }
+    if (b->carrier == pid) { think_carrier(m, pid, dt); return; }
+
+    int ours = team_has_ball(m, p->team);
+    vector spot = formation_spot(m, p);
+
+    if (ours) {
+        /* Support: offer an angle, but stay out of the carrier's orbit. */
+        player *c = &m->pl[b->carrier];
+        vector away = flat(vector_sub(spot, c->pos));
+        float l = flat_len(away);
+        if (l < MATE_CLEARANCE + 2.0f) {
+            vector dirv = l > 1e-3f ? vector_scale(away, 1.0f / l)
+                                    : (vector){0, 0, p->index & 1 ? 1.0f : -1.0f};
+            spot = vector_add(c->pos, vector_scale(dirv, MATE_CLEARANCE + 2.0f));
+        }
+        seek(p, spot, 0.9f);
+        /* Never wander into the orbit by accident. */
+        vector from_c = flat(vector_sub(p->pos, c->pos));
+        float fl = flat_len(from_c);
+        if (fl < MATE_CLEARANCE && fl > 1e-3f) {
+            p->want_dir = vector_scale(from_c, 1.0f / fl);
+            p->want_speed = 1.0f;
+        }
+        return;
+    }
+
+    int c1, c2;
+    chasers(m, p->team, &c1, &c2);
+    if (pid == c1) {
+        vector at;
+        ai_intercept(m, pid, &at);
+        /* Against a carrier, aim at the ball itself, a beat ahead. */
+        if (b->state != BALL_FREE)
+            at = vector_add(b->pos, vector_scale(flat(m->pl[b->carrier].vel), 0.25f));
+        seek(p, at, 1.0f);
+        p->want_speed = 1.0f;
+        p->sprint = flat_dist(p->pos, at) > 6.0f;
+        /* Close on a carrier: now and then go to ground for it. */
+        if (b->state != BALL_FREE && flat_dist(p->pos, b->pos) < p->radius + 2.4f &&
+            match_rand(m) < SLIDE_CHANCE * dt)
+        {
+            /* Not every lunge is well judged. */
+            vector to = vector_sub(at, p->pos);
+            float a = atan2f(to.z, to.x) + (match_rand(m) * 2.0f - 1.0f) * SLIDE_AIM_ERR;
+            match_slide(m, pid, (vector){cosf(a), 0, sinf(a)});
+        }
+        return;
+    }
+    if (pid == c2 && b->state != BALL_FREE) {
+        /* Cover: goal-side of the ball. */
+        vector goal = {-team_dir(p->team) * m->p.half_len, 0, 0};
+        vector cover = vector_add(b->pos, vector_scale(dir_to(b->pos, goal), 4.5f));
+        seek(p, cover, 1.0f);
+        return;
+    }
+    /* Mark: if a rival is loitering near our slot, stand goal-side of them. */
+    int who = -1;
+    float nd = nearest_rival(m, p->team, spot, &who);
+    if (who >= 0 && nd < 7.0f) {
+        player *o = match_player(m, 1 - p->team, who);
+        vector goal = {-team_dir(p->team) * m->p.half_len, 0, 0};
+        vector mark = vector_add(o->pos, vector_scale(dir_to(o->pos, goal), 2.2f));
+        spot = vector_scale(vector_add(spot, mark), 0.5f);
+    }
+    seek(p, spot, 0.85f);
+}

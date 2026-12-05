@@ -215,6 +215,7 @@ AC_CONFIG_FILES([
     apps/ricochet/Makefile
     apps/bestiary/Makefile
     apps/planetoid/Makefile
+    apps/soccer/Makefile
 ])
 if test "x$build_term" = "xyes"; then
     AC_CONFIG_FILES([libs/term/Makefile apps/tty3d/Makefile])

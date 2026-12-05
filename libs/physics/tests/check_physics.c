@@ -290,6 +290,47 @@ START_TEST(test_ball_comes_to_rest_and_stays)
 }
 END_TEST
 
+/* Grip applies per impact, not per resting substep: a ball rolling on the
+ * ground slows by roll_friction alone, whatever the substep count. */
+static float roll_speed_after(int min_substeps) {
+    physics_config c = arena_config();
+    c.ground_grip = 0.7f;
+    c.roll_friction = 1.0f;
+    c.sleep_speed = 0.01f;
+    c.wall_min_x = c.wall_min_z = -100.0f;
+    c.wall_max_x = c.wall_max_z =  100.0f;
+    c.min_substeps = min_substeps;
+    physics_world *w = physics_world_create(&c);
+    int b = add_ball(w, (vector){0, 0.1f, 0}, (vector){5.0f, 0, 0});
+    for (int i = 0; i < 60; i++) physics_world_advance(w, 1.0f / 60.0f);
+    float vx = physics_world_body_velocity(w, b).x;
+    physics_world_destroy(w);
+    return vx;
+}
+
+START_TEST(test_rolling_grip_independent_of_substeps)
+{
+    float few = roll_speed_after(1), many = roll_speed_after(32);
+    /* One second of roll_friction 1/s: 5 * e^-1. */
+    ck_assert_float_eq_tol(few,  5.0f * expf(-1.0f), 0.05f);
+    ck_assert_float_eq_tol(many, 5.0f * expf(-1.0f), 0.05f);
+}
+END_TEST
+
+/* A real landing still loses (1 - grip) of the horizontal speed. */
+START_TEST(test_grip_applies_on_landing)
+{
+    physics_config c = arena_config();
+    c.ground_grip = 0.5f;
+    c.roll_friction = 0.0f;
+    physics_world *w = physics_world_create(&c);
+    int b = add_ball(w, (vector){0, 0.12f, 0}, (vector){4.0f, -6.0f, 0});
+    physics_world_advance(w, 1.0f / 60.0f);
+    ck_assert_float_eq_tol(physics_world_body_velocity(w, b).x, 2.0f, 1e-3f);
+    physics_world_destroy(w);
+}
+END_TEST
+
 /* 110 m/s at a wall, a column and a kinematic sphere: never through. */
 START_TEST(test_fast_body_never_tunnels)
 {
@@ -749,6 +790,8 @@ Suite *physics_suite(void) {
 
     TCase *tc_col = tcase_create("Collisions");
     tcase_add_test(tc_col, test_ground_bounce_restitution);
+    tcase_add_test(tc_col, test_rolling_grip_independent_of_substeps);
+    tcase_add_test(tc_col, test_grip_applies_on_landing);
     tcase_add_test(tc_col, test_ball_comes_to_rest_and_stays);
     tcase_add_test(tc_col, test_fast_body_never_tunnels);
     tcase_add_test(tc_col, test_sphere_collision_conserves_momentum);

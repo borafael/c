@@ -589,8 +589,15 @@ static void floor_contact(physics_world *w, int i, float h, float y,
             float e = fminf(w->restitution[i], restitution);
             float imp = -v->y;
             v->y = imp > c->ground_settle_speed ? imp * e : 0.0f;
-            v->x *= c->ground_grip;
-            v->z *= c->ground_grip;
+            /* Grip only on a real impact. A body resting on the surface
+             * gains one substep of gravity (fall_gravity * h) and lands
+             * again every substep; gripping that would brake it once per
+             * substep, so its slowdown would depend on the substep count
+             * instead of on roll_friction. */
+            if (imp > 1.5f * c->fall_gravity * h) {
+                v->x *= c->ground_grip;
+                v->z *= c->ground_grip;
+            }
             if (box < 0)
                 report(w, PHYSICS_CONTACT_GROUND, i, -1, (vector){0, 1, 0}, imp, 0.0f);
             else

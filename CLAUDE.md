@@ -139,6 +139,35 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   CHECK tests) in SDL_GetPrefPath: scores.txt for the
 │   │                     #   arena, scores-ID.txt for the rest (--scores FILE);
 │   │                     #   bot / title-screen games never record.
+│   ├── soccer/           # Sphere soccer: players are spheres wearing
+│   │                     #   national flags (22 countries; flag_images.c is
+│   │                     #   generated from lipis/flag-icons 1x1 SVGs by
+│   │                     #   tools/gen_flags.sh), the ball a truncated-icosahedron
+│   │                     #   sphere. Touch a slow ball and it orbits you until
+│   │                     #   you pass / shoot; anyone touching the orbiting ball
+│   │                     #   (rival or team-mate) takes it. SPACE slide tackle
+│   │                     #   knocks it off a carrier / pokes a loose ball (AI
+│   │                     #   slides too). Keeper: bigger, slower, catches
+│   │                     #   shots up to 27 m/s in its own box (harder ones —
+│   │                     #   a red-gauge shot — are parried) and can't
+│   │                     #   be robbed there (5 s hold limit). Walled court
+│   │                     #   (ball never out) sized by --players 3..11; ball in
+│   │                     #   libs/physics, players kinematic bodies. Sphere
+│   │                     #   textures are re-baked per frame (texgen.c) because
+│   │                     #   image textures ignore world_to_obj: players roll
+│   │                     #   (rotated flag lookup), ball = per-texel panel lookup.
+│   │                     #   No shadows (renderer has no shadow rays). Files: main.c
+│   │                     #   (flags, headless) -> app.c (window, screens, input);
+│   │                     #   match.c (rules, possession, kicks), ai.c, render.c
+│   │                     #   (scene, camera, HUD), ui.c (menu contents: title over
+│   │                     #   an AI-vs-AI match of the chosen teams with mode /
+│   │                     #   teams / players / minutes / side; pause, options,
+│   │                     #   full time), menu.c + hud.c (copies of ricochet's).
+│   │                     #   Flags preset the title menu; --no-menu skips it.
+│   │                     #   --demo, --sim N headless stats, --shot, --bench N.
+│   │                     #   --practice / M key: no opponents (their players are
+│   │                     #   flagged `absent`: parked off-pitch, skipped by AI,
+│   │                     #   physics, capture, render), 1..11 of yours, endless.
 │   ├── outpost/          # Top-down jeep roaming an island military base.
 │   │                     #   ASCII tile map (soil / shallow / deep water,
 │   │                     #   walls, turrets, hangars, tents, ...) greedily
@@ -264,6 +293,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/barrier/barrier                   # Game prototype
 ./apps/racer/racer                       # Anti-grav racer prototype (A/D strafe, W/S boost/brake)
 ./apps/ricochet/ricochet                 # Sphere FPS: title menu (START / HIGH SCORES / OPTIONS / QUIT), ESC or P pauses (WASD + mouse, hold LMB/SPACE to fire, hold RMB/G to charge a grenade and release to throw it (bursts on first contact into N of your spheres; wheel or Q/E sets N), walk over spheres to recollect, R restart, V cycle render resolution, TAB CPU/GPU; GPU by default when available; --cpu, --bot (skips the title), --fullscreen, --no-reflections, --ammo N magazine size (default 40), --start-ammo N rounds in hand at start, rest scattered on the floor, --wave N starting wave, --level FILE, F5 reloads the level file)
+./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --no-menu skips it, --list-teams)
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
