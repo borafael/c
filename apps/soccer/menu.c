@@ -3,12 +3,18 @@
 #include <math.h>
 #include <stdio.h>
 
-#define COL_TITLE    0xFF78F5FFu
-#define COL_ITEM     0xFFB0B8D0u
+/* Soccer's palette (ricochet's copy keeps its neon cyan): chalk-white
+ * lines and title on dark turf, grass-green selection, trophy-gold values. */
+#define COL_TITLE    0xFFF4F7F0u   /* chalk */
+#define COL_ITEM     0xFFB8CCBAu
 #define COL_SEL      0xFFFFFFFFu
-#define COL_VALUE    0xFFFFE070u
-#define COL_DISABLED 0xFF505868u
-#define COL_FOOTER   0xFF8890A8u
+#define COL_VALUE    0xFFFFD23Cu   /* trophy gold */
+#define COL_DISABLED 0xFF4E6654u
+#define COL_FOOTER   0xFF9DBBA4u
+#define RGB_TINT     0x04140Au     /* whole frame dims toward night turf */
+#define RGB_PANEL    0x0A2A14u     /* list background */
+#define RGB_SELECT   0x3CC85Au     /* selected row: fresh grass */
+#define RGB_LINE     0xF4F7F0u     /* chalk lines framing the list */
 
 static int selectable(const menu *m, int i) {
     return i >= 0 && i < m->count && !m->items[i].disabled;
@@ -108,7 +114,7 @@ void menu_draw(menu *m, hud_target t, float time) {
     if (sc < 1) sc = 1;
     if (!selectable(m, m->sel)) m->sel = step_sel(m, m->sel, 1);
 
-    hud_tint(t, 0x060812u, 0.60f);
+    hud_tint(t, RGB_TINT, 0.55f);
 
     int row_h = 9 * sc;
     int pw = 180 * sc;
@@ -125,7 +131,10 @@ void menu_draw(menu *m, hud_target t, float time) {
     m->x0 = x0; m->x1 = x1; m->y0 = y0; m->row_h = row_h;
     m->value_x = x0 + pw / 2;
 
-    hud_blend_rect(t, x0, y0 - 3 * sc, pw, list_h + 6 * sc, 0x000000u, 0.55f);
+    hud_blend_rect(t, x0, y0 - 3 * sc, pw, list_h + 6 * sc, RGB_PANEL, 0.78f);
+    /* Chalk touchlines above and below the list. */
+    hud_blend_rect(t, x0, y0 - 3 * sc - sc, pw, sc, RGB_LINE, 0.85f);
+    hud_blend_rect(t, x0, y0 + list_h + 3 * sc, pw, sc, RGB_LINE, 0.85f);
     float pulse = 0.5f + 0.5f * sinf(time * 6.0f);
 
     for (int i = 0; i < m->count; i++) {
@@ -134,8 +143,8 @@ void menu_draw(menu *m, hud_target t, float time) {
         int sel = i == m->sel && !it->disabled;
         uint32_t c = it->disabled ? COL_DISABLED : (sel ? COL_SEL : COL_ITEM);
         if (sel) {
-            hud_blend_rect(t, x0, y, pw, row_h, 0x78F5FFu, 0.10f + 0.08f * pulse);
-            hud_rect(t, x0, y, sc, row_h, COL_TITLE);
+            hud_blend_rect(t, x0, y, pw, row_h, RGB_SELECT, 0.22f + 0.10f * pulse);
+            hud_rect(t, x0, y, 2 * sc, row_h, COL_VALUE);
         }
         if (it->kind == MENU_ACTION) {
             hud_text(t, (t.w - hud_text_width(it->label, sc)) / 2, ty, it->label, sc, c);
