@@ -285,10 +285,69 @@ static void draw_arc(scene *s, const world *w, const arc_preview *a) {
     }
 }
 
+/* --------------------------------------------------------------- Balls */
+
+/* In flight: the shooter's colour (bright); at rest they pulse
+ * white-cyan so you can find them, whoever's they were. */
+static void draw_balls(scene *s, const world *w, const gun *g) {
+    int m_fly[MAX_AGENTS], m_loose = unlit_mat(s, (scene_color){170, 240, 255});
+    for (int i = 0; i < MAX_AGENTS; i++) {
+        uint8_t c[3], d[3];
+        agent_colors(i, c, d);
+        m_fly[i] = unlit_mat(s, (scene_color){(uint8_t)((c[0] + 255) / 2), (uint8_t)((c[1] + 255) / 2),
+                                              (uint8_t)((c[2] + 255) / 2)});
+    }
+    for (int k = 0; k < g->n_balls; k++) {
+        vector p;
+        int rest, by;
+        if (!gun_ball(g, k, &p, &rest, &by)) continue;
+        int m = by >= 0 ? m_fly[by] : m_loose;
+        if (rest) {
+            float q = 0.5f + 0.5f * sinf(w->t * 5.0f + (float)k);
+            m = unlit_mat(s, (scene_color){(uint8_t)(60 + 140 * q), (uint8_t)(160 + 95 * q), 255});
+        }
+        scene_add_sphere(s, (scene_sphere){.center = p, .radius = BALL_R, .material = m});
+    }
+}
+
+/* -------------------------------------------------------------- Agents */
+
+/* Everyone but you, from spheres: a body in their colour, a head, a
+ * white eye looking where they aim with a dark pupil, a gun bead at the
+ * muzzle. The body rests on the ground; body and head are exactly the
+ * spheres balls hit. White all over for a moment when hit. */
+static void draw_agents(scene *s, const world *w) {
+    int m_eye = unlit_mat(s, (scene_color){250, 250, 250});
+    int m_pupil = unlit_mat(s, (scene_color){20, 20, 30});
+    int m_gun = textured(s, (scene_color){40, 44, 54}, (scene_color){40, 44, 54}, SCENE_TEX_NONE, 1, 0.0f);
+    int m_flash = unlit_mat(s, (scene_color){255, 255, 255});
+    for (int i = 1; i < w->n_agents; i++) {
+        const agent *a = &w->ag[i];
+        if (!a->alive) continue;
+        uint8_t c[3], d[3];
+        agent_colors(i, c, d);
+        int flash = a->hurt_t < 0.12f;
+        int m_body = flash ? m_flash : textured(s, (scene_color){c[0], c[1], c[2]},
+                                                (scene_color){d[0], d[1], d[2]}, SCENE_TEX_NONE, 1, 0.0f);
+        vector up = a->up_frame, look = agent_look(w, i);
+        vector body = agent_body(w, i), head = agent_head(w, i);
+        scene_add_sphere(s, (scene_sphere){.center = body, .radius = BODY_R, .material = m_body});
+        scene_add_sphere(s, (scene_sphere){.center = head, .radius = HEAD_R, .material = m_body});
+        vector eye = vector_add(head, vector_scale(look, HEAD_R * 0.75f));
+        scene_add_sphere(s, (scene_sphere){.center = eye, .radius = 0.12f, .material = m_eye});
+        scene_add_sphere(s, (scene_sphere){.center = vector_add(eye, vector_scale(look, 0.08f)),
+                                           .radius = 0.06f, .material = m_pupil});
+        scene_add_sphere(s, (scene_sphere){.center = gun_muzzle_agent(w, i), .radius = 0.09f,
+                                           .material = m_gun});
+    }
+}
+
 /* ----------------------------------------------------------------- HUD */
 
-static void draw_hud(const world *w, uint32_t *px, int width, int height, const fx_state *fx,
-                     const arc_preview *a) {
+static void draw_hud(const game *gm, uint32_t *px, int width, int height,
+                     const fx_state *fx, const arc_preview *a) {
+    const world *w = &gm->w;
+    const gun *g = &gm->g;
     hud_target t = {px, width, height};
     int sc = height / 150;
     if (sc < 1) sc = 1;
@@ -303,6 +362,42 @@ static void draw_hud(const world *w, uint32_t *px, int width, int height, const 
     }
     char buf[96];
     const player *pl = &w->pl;
+
+    /* Hurt: the screen flushes red, fading. */
+    if (pl->hurt_t < 0.4f) hud_tint(t, 0xFF2020u, (0.4f - pl->hurt_t) / 0.4f * 0.45f);
+
+    /* HP above the planet name. */
+    {
+        int bw = 50 * sc, bh = 3 * sc, bx = 6 * sc, by = height - 22 * sc;
+        float k = pl->hp / AGENT_HP;
+        if (k < 0.0f) k = 0.0f;
+        uint32_t c = k > 0.5f ? 0xFF60E070u : (k > 0.25f ? 0xFFF0C040u : 0xFFF04040u);
+        hud_text(t, bx, by - 9 * sc, "HP", sc, 0xFFFFFFFFu);
+        hud_rect(t, bx - 1, by - 1, bw + 2, bh + 2, 0xFF000000u);
+        hud_rect(t, bx, by, bw, bh, 0xFF302020u);
+        hud_rect(t, bx, by, (int)((float)bw * k), bh, c);
+    }
+
+    /* Score, above the ammo; the kill feed, top left. */
+    snprintf(buf, sizeof buf, "KILLS %d  DEATHS %d", pl->kills, pl->deaths);
+    hud_text(t, width - 6 * sc - hud_text_width(buf, sc), height - 36 * sc, buf, sc, 0xFFFFE070u);
+    if (!fx->debug) {
+        for (int k = 0, y = 6 * sc; k < FEED_N; k++) {
+            const feed_line *f = &gm->feed[k];
+            if (!f->text[0] || f->t > 5.0f) continue;
+            hud_text(t, 6 * sc, y, f->text, sc, f->about_you ? 0xFFFFD66Eu : 0xFFB0B8D0u);
+            y += 9 * sc;
+        }
+    }
+
+    /* Dead: say so and count down. */
+    if (!pl->alive) {
+        hud_tint(t, 0x200000u, 0.5f);
+        hud_text_center(t, height / 3, "YOU DIED", sc * 3, 0xFFFF6050u);
+        snprintf(buf, sizeof buf, "BACK IN %d", (int)ceilf(gm->respawn_t[0]));
+        hud_text_center(t, height / 3 + 26 * sc, buf, sc, 0xFFFFFFFFu);
+        return;
+    }
 
     /* Where you are, and the moment another planet takes you. */
     snprintf(buf, sizeof buf, "%s", w->planets[pl->owner].name);
@@ -326,6 +421,21 @@ static void draw_hud(const world *w, uint32_t *px, int width, int height, const 
         hud_text_center(t, by + bh + 3 * sc, buf, sc, c);
     }
 
+    /* Ammo: the count, and a bar (bright = in hand, dim = out there). */
+    {
+        int aw = 50 * sc, ah = 3 * sc, ax = width - 6 * sc - aw, ay = height - 6 * sc - ah;
+        float ld = (float)g->ammo[0] / (float)g->mag;
+        if (ld > 1.0f) ld = 1.0f;
+        uint32_t ac = ld > 0.30f ? 0xFF78F5FFu : (ld > 0.12f ? 0xFFFFBE3Cu : 0xFFFF4A3Cu);
+        snprintf(buf, sizeof buf, "%d", g->ammo[0]);
+        hud_text(t, width - 6 * sc - hud_text_width(buf, sc * 2), ay - 17 * sc, buf, sc * 2, ac);
+        hud_rect(t, ax - 1, ay - 1, aw + 2, ah + 2, 0xFF000000u);
+        hud_rect(t, ax, ay, aw, ah, 0xFF203040u);
+        hud_rect(t, ax, ay, (int)((float)aw * ld), ah, ac);
+        if (g->ammo[0] == 0 && sinf(w->t * 8.0f) > -0.4f)
+            hud_text_center(t, cy + 14 * sc, "OUT OF SPHERES - GO COLLECT THEM", sc, 0xFFFF7060u);
+    }
+
     /* The air burst: a ring while it's there to use. */
     if (!pl->grounded) {
         int r = 3 * sc;
@@ -344,12 +454,16 @@ static void draw_hud(const world *w, uint32_t *px, int width, int height, const 
     hud_text(t, 4 * sc, 22 * sc, buf, sc, 0xFF8090A0u);
     snprintf(buf, sizeof buf, "LAUNCHES %d  HANDOFFS %d  BURSTS %d", pl->launches, pl->handoffs, pl->bursts);
     hud_text(t, 4 * sc, 31 * sc, buf, sc, 0xFF8090A0u);
+    snprintf(buf, sizeof buf, "SHOTS %d  PICKUPS %d  RECYCLED %d", g->shots, g->pickups, g->recycled);
+    hud_text(t, 4 * sc, 40 * sc, buf, sc, 0xFF8090A0u);
 }
 
 /* ---------------------------------------------------------------- Frame */
 
-void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
+void render_frame(const game *gm, rt_renderer *rnd, scene *s, scene_camera *cam,
                   uint32_t *px, int width, int height, fx_state *fx) {
+    const world *w = &gm->w;
+    const gun *g = &gm->g;
     scene_camera_place_up(cam, player_eye(w), player_look(w), player_view_up(w));
     static arc_preview arc;
     predict_arc(w, &arc);
@@ -370,6 +484,8 @@ void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
 
     for (int i = 0; i < w->n_planets; i++) draw_planet(s, &w->planets[i]);
     draw_props(s, w);
+    draw_balls(s, w, g);
+    draw_agents(s, w);
     draw_arc(s, w, &arc);
 
     rt_viewport vp = {width, height, FOV};
@@ -381,5 +497,5 @@ void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
     postfx_vignette vig = {1, 0.35f, 0.55f};
     postfx_vignette_apply(px, width, height, &vig);
     draw_shells((hud_target){px, width, height}, cam, w, &arc);
-    draw_hud(w, px, width, height, fx, &arc);
+    draw_hud(gm, px, width, height, fx, &arc);
 }

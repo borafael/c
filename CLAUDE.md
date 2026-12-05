@@ -15,7 +15,11 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   / sleep, box walls, vertical columns, kinematic
 │   │                     #   bodies, static axis-aligned boxes whose tops act
 │   │                     #   like the ground, sphere-sphere impulses, adaptive
-│   │                     #   substeps, contact callback; ricochet) + CHECK tests
+│   │                     #   substeps, contact callback; ricochet) and planets
+│   │                     #   (static spheres with surface gravity, summed 1/d^2
+│   │                     #   pull, ground-like landing along the normal, grip on
+│   │                     #   impacts only, roll_resistance so tides can't keep
+│   │                     #   balls rolling; planetoid) + CHECK tests
 │   ├── scene/            # Renderer-agnostic scene description (materials,
 │   │                     #   primitives, meshes, nodes, skins, animations,
 │   │                     #   camera) + OBJ/MTL loader + FBX loader (vendored
@@ -171,10 +175,36 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │                         #   capture shells are 2D HUD circles projected like
 │                         #   the tracer projects (vertical FOV).
 │                         #   world_plan_launch grid-searches a robust launch to
-│                         #   a planet (tests, --script hop). world.c is pure +
-│                         #   CHECK-tested (tests/check_world.c); app.c window /
-│                         #   input; render.c star sky, scene, HUD (F3 debug);
-│                         #   headless.c --shot [--script walk|hop] and --bench N.
+│                         #   a planet (tests, --script hop). gun.c: LMB fires
+│                         #   slow (14 m/s) balls in a libs/physics world with
+│                         #   the planets as gravity sources (they curve, a level
+│                         #   shot comes back round in one Kepler period), props
+│                         #   as kinematic spheres, walk into balls to pick them
+│                         #   up, escapees dropped back on home. Kept out of
+│                         #   world.c so world_predict's copies stay cheap.
+│                         #   Milestone 4, enemies: same rules for all. The world
+│                         #   holds agents (w->pl aliases ag[0], you); bots drive
+│                         #   the others through the same input. Each agent is a
+│                         #   kinematic body in the ball physics: a ball faster
+│                         #   than 5 m/s hurts (1.2 HP per m/s) and shoves whoever
+│                         #   it hits, its shooter too after 0.35 s; slower ones
+│                         #   are pickups for anyone. One pool (100 balls per
+│                         #   agent); death drops what you carried, respawn empty-
+│                         #   handed. Balls untouched for 20 s drop onto the planet
+│                         #   below. Shots don't carry the shooter's velocity and
+│                         #   converge on the crosshair 12 m out (gun_shot, used
+│                         #   by the bots too). bot.c aims by flying candidate
+│                         #   shots through the real gravity (leading the target),
+│                         #   bursts, gathers, plans coarse launches to the
+│                         #   target's planet; --skill 0..1 (default 0.35) sets aim
+│                         #   error, turn rate, reaction, burst size and rests. game.c: deaths, kill credit,
+│                         #   respawns, kill feed. world/gun/game CHECK-tested
+│                         #   (tests/check_world.c, check_gun.c, check_game.c);
+│                         #   app.c window / input; render.c star sky, scene,
+│                         #   agents, HUD (F3 debug); headless.c --shot [--script
+│                         #   walk|hop|shoot|fight] (fight: you're a bot too;
+│                         #   prints each agent's score), --bench. --enemies N,
+│                         #   --bot.
 ├── scripts/              # build-windows.sh (MinGW cross-compile, all apps), Blender sprite tools
 └── docs/                 # slice-sprite-guide.md, ideas/, plans/, superpowers/
 ```
@@ -237,7 +267,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
-./apps/planetoid/planetoid               # Little planets (WASD + mouse, SPACE hop / air burst, hold RMB or E to charge a launch (SPACE or Q cancels), SHIFT sprint, F3 debug, V res, B bloom, R restart, ESC mouse/quit; --shot out.ppm [--script walk|hop] [--sim S] [--size WxH], --bench N)
+./apps/planetoid/planetoid               # Little planets (WASD + mouse, hold LMB fire, SPACE hop / air burst, hold RMB or E to charge a launch (SPACE or Q cancels), SHIFT sprint, F3 debug, V res, B bloom, R restart, ESC mouse/quit; --enemies N, --bot, --skill S; --shot out.ppm [--script walk|hop|shoot|fight] [--sim S] [--size WxH], --bench N)
 ./apps/lowspec/lowspec --threads 1       # Headless CPU-raytrace bench (no SDL); --res, --interlace, --out
 ```
 

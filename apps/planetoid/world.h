@@ -32,7 +32,12 @@
  * let go before it charges again). A launch is
  * capped below the planet's escape speed, so it always comes back down
  * unless another planet catches you. One air burst per flight nudges you
- * along the view. */
+ * along the view.
+ *
+ * Everyone plays by these rules: the world holds agents, and agent 0 is
+ * you (w->pl is the same agent as w->ag[0]). Enemies are agents driven by
+ * bot.c through the same input struct. HP and deaths live here too; what
+ * hurts (balls) is in gun.c, the rules around dying in game.c. */
 
 #include "vector.h"
 #include <stdint.h>
@@ -70,6 +75,8 @@
 /* World */
 #define MAX_PLANETS   8
 #define MAX_PROPS     256
+#define MAX_AGENTS    6
+#define AGENT_HP      100.0f
 
 typedef enum { LOOK_ROCK, LOOK_GAS, LOOK_ICE, LOOK_MOSS } planet_look;
 
@@ -97,6 +104,9 @@ typedef struct {
 } prop;
 
 typedef struct {
+    int    alive;       /* in play (a dead agent is skipped until respawned) */
+    float  hp;
+    float  hurt_t;      /* seconds since last hurt (for the flash) */
     vector p;           /* feet */
     vector v;
     vector fwd;         /* heading: unit, perpendicular to up_frame */
@@ -112,7 +122,10 @@ typedef struct {
     int    launch_block;/* cancelled: ignore the button until it's released */
     float  captured_t;  /* seconds since the last handoff (for the HUD) */
     int    jumps, launches, landings, handoffs, bursts, lost, cancels;
-} player;
+    int    kills, deaths;
+} agent;
+
+typedef agent player;   /* agent 0 */
 
 typedef struct {
     float move_f, move_s;   /* -1..1 */
@@ -128,7 +141,11 @@ typedef struct {
     int     n_planets;
     prop    props[MAX_PROPS];
     int     n_props;
-    player  pl;
+    union {
+        agent pl;               /* you: the same agent as ag[0] */
+        agent ag[MAX_AGENTS];
+    };
+    int     n_agents;
     float   t;
 } world;
 
@@ -142,15 +159,38 @@ void world_init(world *w, uint32_t seed);
 void world_init_bare(world *w, vector c, float r, float g, vector up, vector fwd);
 int  world_add_planet(world *w, vector c, float r, float g);
 
+/* Another agent, standing on planet `planet_i` at up, facing fwd, full HP.
+ * Returns its index, or -1 if there's no room. */
+int  world_add_agent(world *w, int planet_i, vector up, vector fwd);
+/* Put agent i back in play there (respawn): full HP, counters kept. */
+void world_place_agent(world *w, int i, int planet_i, vector up, vector fwd);
+
+/* Every live agent takes its input from ins[i]. */
+void world_update_agents(world *w, const input *ins, float dt);
+/* You take `in`; everyone else stands still. */
 void world_update(world *w, const input *in, float dt);
 
-/* Unit physical up at the player's feet: away from the owner's centre. */
+/* Agent i: unit physical up at the feet (away from the owner's centre);
+ * the view (eye, look, the camera's up hint); feet above the surface; the
+ * middle of the body (where balls hit). */
+vector agent_up(const world *w, int i);
+vector agent_eye(const world *w, int i);
+vector agent_look(const world *w, int i);
+vector agent_view_up(const world *w, int i);
+float  agent_altitude(const world *w, int i);
+vector agent_body(const world *w, int i);
+vector agent_head(const world *w, int i);
+/* An agent is two spheres, drawn and hit alike: a body resting on the
+ * ground and a head on top of it (the eye, EYE_H, is near its crown). */
+#define BODY_R 0.5f     /* body: centre BODY_R up, touching the ground */
+#define HEAD_R 0.32f    /* head: sitting on the body */
+#define HEAD_H (2.0f * BODY_R + HEAD_R - 0.04f)
+
+/* The same for you (agent 0). */
 vector player_up(const world *w);
-/* The view: eye position, look direction and the camera's up hint. */
 vector player_eye(const world *w);
 vector player_look(const world *w);
 vector player_view_up(const world *w);
-/* Height of the feet above the owner's surface. */
 float  player_altitude(const world *w);
 
 /* Gravity of a planet at point x (vector toward its centre). */
@@ -158,18 +198,25 @@ vector planet_gravity(const planet *pl, vector x);
 
 /* What a launch with `charge` seconds held would do from here, now:
  * its speed (capped by the owner's escape speed) and velocity. */
-float  launch_speed(const world *w, float charge);
+float  agent_launch_speed(const world *w, int i, float charge);
+vector agent_launch_velocity(const world *w, int i, float charge);
+float  launch_speed(const world *w, float charge);       /* yours */
 vector launch_velocity(const world *w, float charge);
 
-/* Fly that launch ahead (no steering, no burst) and record the feet every
- * dt into pts (at most max). Returns the count; *landed = the planet it
- * comes down on, or -1 if still flying when the points ran out. */
+/* Fly agent i's launch ahead (no steering, no burst; nobody else moves)
+ * and record its feet every dt into pts (at most max). Returns the count;
+ * *landed = the planet it comes down on, or -1 if still flying when the
+ * points ran out. */
+int world_predict_agent(const world *w, int i, float charge, float dt, vector *pts, int max,
+                        int *landed);
 int world_predict(const world *w, float charge, float dt, vector *pts, int max, int *landed);
 
-/* Search for a launch from where the player stands that lands on planet
+/* Search for a launch from where agent i stands that lands on planet
  * `target`: how far to turn (yaw, radians, right positive), which pitch,
- * how much charge. Returns 1 if one was found. For the headless script,
- * the tests and (later) the bot. */
+ * how much charge. Returns 1 if one was found. `coarse` searches a much
+ * smaller grid (fast enough for a bot to plan during play). */
+int world_plan_launch_agent(const world *w, int i, int target, int coarse,
+                            float *yaw, float *pitch, float *charge);
 int world_plan_launch(const world *w, int target, float *yaw, float *pitch, float *charge);
 
 /* Rotate v about the unit axis k by angle a (Rodrigues). */

@@ -8,7 +8,7 @@
 #include "postfx.h"
 #include "renderer.h"
 #include "scene.h"
-#include "world.h"
+#include "game.h"
 
 #include <stdint.h>
 
@@ -21,7 +21,8 @@ typedef struct {
 /* Builds the star texture (once). */
 void render_init(void);
 
-void render_frame(const world *w, rt_renderer *rnd, scene *s, scene_camera *cam,
+/* The game from agent 0's eye: planets, props, agents, balls, HUD. */
+void render_frame(const game *gm, rt_renderer *rnd, scene *s, scene_camera *cam,
                   uint32_t *px, int width, int height, fx_state *fx);
 
 #endif

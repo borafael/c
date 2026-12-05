@@ -135,6 +135,8 @@ libs/scene/tests/check_camera
 apps/ricochet/tests/check_highscore
 apps/ricochet/tests/check_level
 apps/planetoid/tests/check_world
+apps/planetoid/tests/check_gun
+apps/planetoid/tests/check_game
 *.trs
 
 # --- Build stamps ---

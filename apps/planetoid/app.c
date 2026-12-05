@@ -31,6 +31,7 @@ typedef struct {
     GLuint tex, fbo;
     fx_state fx;
     int mouse_captured;
+    int fire_block;   /* the click that grabbed the mouse doesn't shoot */
     int quit;
 } app;
 
@@ -81,6 +82,7 @@ static void app_set_fullscreen(app *a, int on) {
 }
 
 static void app_capture_mouse(app *a, int on) {
+    if (on && !a->mouse_captured) a->fire_block = 1;
     a->mouse_captured = on;
     SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
 }
@@ -106,7 +108,7 @@ static void display_pixels(const app *a) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 }
 
-static void on_event(app *a, world *w, const SDL_Event *e, input *in) {
+static void on_event(app *a, game *gm, const app_config *cfg, const SDL_Event *e, input *in) {
     switch (e->type) {
     case SDL_QUIT: a->quit = 1; break;
     case SDL_WINDOWEVENT:
@@ -134,7 +136,10 @@ static void on_event(app *a, world *w, const SDL_Event *e, input *in) {
             if (a->mouse_captured) app_capture_mouse(a, 0);   /* again quits */
             else a->quit = 1;
             break;
-        case SDLK_r: world_init(w, 1); break;
+        case SDLK_r:   /* start over */
+            game_free(gm);
+            if (game_init(gm, cfg->seed, cfg->enemies, cfg->bot) != 0) a->quit = 1;
+            break;
         case SDLK_b: a->fx.bloom_on = !a->fx.bloom_on; break;
         case SDLK_F3: a->fx.debug = !a->fx.debug; break;
         case SDLK_m: app_capture_mouse(a, !a->mouse_captured); break;
@@ -150,7 +155,9 @@ static void on_event(app *a, world *w, const SDL_Event *e, input *in) {
     }
 }
 
-static void held_controls(input *in, float dt, int mouse_captured) {
+/* Held keys / buttons for this frame. Returns whether the trigger is held. */
+static int held_controls(app *a, input *in, float dt) {
+    int mouse_captured = a->mouse_captured;
     const Uint8 *k = SDL_GetKeyboardState(NULL);
     in->move_f = (float)(k[SDL_SCANCODE_W] - k[SDL_SCANCODE_S]);
     in->move_s = (float)(k[SDL_SCANCODE_D] - k[SDL_SCANCODE_A]);
@@ -158,11 +165,14 @@ static void held_controls(input *in, float dt, int mouse_captured) {
     /* Launch: hold right mouse button or E to charge, release to fly. */
     int rmb = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_RMASK) != 0;
     in->launch = (mouse_captured && rmb) || k[SDL_SCANCODE_E];
+    int lmb = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0;
+    if (a->fire_block && !lmb) a->fire_block = 0;
     in->look_dx += (float)(k[SDL_SCANCODE_RIGHT] - k[SDL_SCANCODE_LEFT]) * LOOK_SPEED * dt;
     in->look_dy += (float)(k[SDL_SCANCODE_UP] - k[SDL_SCANCODE_DOWN]) * LOOK_SPEED * dt;
+    return mouse_captured && lmb && !a->fire_block;
 }
 
-int app_run(world *w, const app_config *cfg) {
+int app_run(game *gm, const app_config *cfg) {
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
         fprintf(stderr, "SDL init failed: %s\n", SDL_GetError());
         return 1;
@@ -225,13 +235,13 @@ int app_run(world *w, const app_config *cfg) {
 
         input in = {0};
         SDL_Event e;
-        while (SDL_PollEvent(&e)) on_event(&a, w, &e, &in);
+        while (SDL_PollEvent(&e)) on_event(&a, gm, cfg, &e, &in);
         if (a.quit) break;
-        held_controls(&in, dt, a.mouse_captured);
-        world_update(w, &in, dt);
+        int fire = held_controls(&a, &in, dt);
+        game_update(gm, &in, fire, dt);
 
         Uint32 r0 = SDL_GetTicks();
-        render_frame(w, a.active, s, cam, a.pixels, a.render_w, a.render_h, &a.fx);
+        render_frame(gm, a.active, s, cam, a.pixels, a.render_w, a.render_h, &a.fx);
         render_ms += SDL_GetTicks() - r0;
         display_pixels(&a);
         SDL_GL_SwapWindow(a.window);
@@ -239,8 +249,9 @@ int app_run(world *w, const app_config *cfg) {
         fps_frames++;
         if (now - fps_last >= 1000) {
             char title[160];
-            snprintf(title, sizeof title, "Planetoid  %s | %s %d FPS (%.1f ms, %dx%d)",
-                     w->planets[w->pl.owner].name, rt_renderer_name(a.active), fps_frames,
+            const world *w = &gm->w;
+            snprintf(title, sizeof title, "Planetoid  %s  kills %d deaths %d | %s %d FPS (%.1f ms, %dx%d)",
+                     w->planets[w->pl.owner].name, w->pl.kills, w->pl.deaths, rt_renderer_name(a.active), fps_frames,
                      fps_frames ? (float)render_ms / (float)fps_frames : 0.0f,
                      a.render_w, a.render_h);
             SDL_SetWindowTitle(a.window, title);

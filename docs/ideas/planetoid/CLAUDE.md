@@ -1,6 +1,6 @@
 # planetoid — resume context
 
-**Status:** prototype in `apps/planetoid/`. Milestone 1 (walk and jump on one planet) and milestone 2 (launches and transfers between planets) done 2026-11-29; milestone 3 (gravity sources in `libs/physics`, the gun) next. Builds on `libs/raytrace` and `libs/scene` (`scene_camera_place_up` was added for it); `libs/physics` isn't used yet.
+**Status:** prototype in `apps/planetoid/`. Milestone 1 (walk and jump on one planet) and milestone 2 (launches and transfers between planets) done 2026-11-29; milestone 3 (planets as gravity sources in `libs/physics`, the gun, ammo pickup) and milestone 4 (enemies: agents that play by your rules) done 2026-11-30. Builds on `libs/raytrace`, `libs/scene` (`scene_camera_place_up` was added for it) and `libs/physics` (planets and `roll_resistance` were added for it).
 
 **Brainstormed:** 2026-11-28. Came out of liking how Ricochet was going and asking: what if the arena were little planets you jump between, each holding you with its own gravity?
 
@@ -40,6 +40,28 @@
 - **The sky is fixed to the world** (equirectangular lookup by ray direction), but on a 14 m planet walking turns you ~20 degrees a second, so the stars sweep past: a strong "tiny world" cue. Stars are single texels sampled nearest, so they shimmer a little when turning.
 - **Bug found:** the beacon's blocking column was infinite downward, so the spawn point (the antipode of home's beacon) got shoved 0.8 m on frame one. Fixed, with a regression test.
 
+## Learned in milestone 3
+
+- **Planets belong in `libs/physics`.** Static spheres with surface gravity: every dynamic body feels all of them (summed 1/d^2), and lands, rolls and sleeps on them like on the ground, along the surface normal. Grip applies on real impacts only: a ball rolling over the curve meets the surface every substep, and gripping each of those stopped it dead.
+- **Tides are real and they matter.** A ball resting on HOME is pulled sideways by FROST and RUST (up to ~0.7 m/s^2). Speed-proportional rolling friction only slows that to a terminal crawl (balls rolled forever). Rolling resistance proportional to the pull pressing the ball in (`roll_resistance`, 0.15) beats a weak sideways tug, so balls settle; a strong one (FROST's home-facing side, where HOME pulls hard) still drains them away. Expect balls to collect in the "valleys" of the combined field.
+- **Shot speed is a design knob.** 14 m/s is under HOME's escape speed from the eye (17.5), so shots visibly curve and nearly all come back down; a level shot flies a ~13 s ellipse up to ~14 m and returns to where it was fired (tested against Kepler's period). Faster shots would be straight lines that escape.
+- **The player isn't a physics body (yet).** Balls pass through you; walking into one picks it up, including one in flight. Being hit by your own returning shots is a later decision.
+
+## Learned in milestone 4
+
+- **Decided: the rules are the same for everyone.** Enemies are agents like you, driven by a bot through the same input struct: walk, hop, launch, burst, shoot the same balls, pick them up. A fast ball hurts whoever it hits, its shooter too (after 0.35 s, so not at the muzzle). One shared pool of balls (100 per agent since 2026-11-30, first 20: 400 in a four-agent game; rendering 220 out costs ~7 ms more per CPU frame, physics + bots under 1 ms); dying drops what you carried; you come back empty-handed. Kills credit the last hitter, never yourself.
+- **Agents in world.c, cheaply.** `w->pl` is an anonymous-union alias of `w->ag[0]`, so everything written for "the player" kept working (all milestone 1-3 tests passed unchanged). Predicting a launch simulates only that agent.
+- **Speed decides hit vs pickup.** A ball faster than 5 m/s relative to a body is a hit; a ball slow in the world (or slow next to you) within reach is a pickup. Resting balls can be picked up at a sprint.
+- **Bot aiming through the real gravity works and is cheap.** It flies candidate shots (yaw offsets x pitches) through `physics_world_planet_gravity` and takes the closest pass; a minute of a 4-bot fight simulates in ~1.5 s. Two fixes mattered: centring the search on the heading that cancels the shooter's own velocity (while shots still inherited it; a strafing bot never found a solution), and firing in bursts (spraying emptied every hand within seconds). Gathering needs hysteresis (keep going until 15 balls, not just the first one).
+- **Balls would leave the game in orbit.** Lobbed misses loop round three planets for minutes (40% of all balls in the sky, up to 87 m). Rule: untouched for 20 s, a ball is let down onto the planet beneath it (longer than the 13 s "comes back around" trip). Some balls on RUST creep under the neighbours' tug without ever sleeping: bots gather anything slow, not only sleeping balls.
+- **Balance, first pass:** bots land ~10% of shots against moving targets at range and kill a standing target 10 m away in ~2 s. A scripted player who just walks around survives a minute against three with 70-87 HP. Real play will tell.
+
+## Learned in playtesting (2026-11-30)
+
+- **Shots must go where you point.** "You throw what you carry" (shots inheriting the shooter's velocity) is physics, but mid-jump it bent shots ~27 degrees off the crosshair and felt broken. Shots now leave at SHOT_SPEED along the aim, converging on the crosshair 12 m out (the muzzle is below-right of the eye). Bots fire the same shot (`gun_shot`).
+- **Enemies have to stand on the ground.** Their spheres hovered 0.3 m up. Body and head are now two spheres, drawn and hit alike (a level shot that comes back around now hits you in the head).
+- **Bots were far too hard, and ammo was why.** With 100 balls each (raised from 20) they never ran dry, so three bots poured ~6 balls/s at you. `bot_skill` (0..1, `--skill`, default 0.35) sets aim error, turn rate, reaction time, burst size (1-3) and the rest between bursts. Measured (one bot vs you standing 10 m away / three bots vs a scripted you that keeps moving, per 2 min): 0.0 never kills you / 0 deaths; 0.35 ~20 s / 0.3 deaths; 0.5 ~14 s / 1.3; 1.0 (the first version) ~4.5 s / 3.
+
 ## Technical notes to remember
 
 - `libs/physics` today: uniform `fall_gravity` along -y, an optional ground plane, mutual N-body gravity, kinematic bodies, sphere-sphere impulses, substeps, a contact callback. The missing piece is **gravity sources** (point masses with radius, strength and capture radius) acting on dynamic bodies, plus making grip, roll and sleep work against an arbitrary surface normal instead of only the +y ground.
@@ -54,7 +76,7 @@
 2. Re-read `apps/ricochet/game.h`, `game.c` (player movement, shooting, pickup) and `libs/physics/physics.h`.
 3. ~~**Milestone 1**~~ (done): walk and jump on **one** planet. Local frame, arbitrary-up camera, collision with the planet sphere. Question: does walking a sphere in first person feel good, without drift or nausea?
 4. ~~**Milestone 2**~~ (done): two planets with the handoff rule, capture halo, arc preview and an air burst. Question: are transfers readable and fun?
-5. **Milestone 3**: gravity sources in `libs/physics`. The gun with balls under planet gravity, plus ammo pickup. Question: do the curved shots feel like a feature or like noise?
+5. ~~**Milestone 3**~~ (done): gravity sources in `libs/physics`. The gun with balls under planet gravity, plus ammo pickup. Question: do the curved shots feel like a feature or like noise?
 6. **Milestone 4**: rollers on planets, then a turret. Waves like Ricochet's.
 7. **Milestone 5**: planets in the `.lvl` file; ground or mother-planet stage; void.
 8. **Milestone 6**: moons in orbit, special planets, debris rings, the Moon Eater.
