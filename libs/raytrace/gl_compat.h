@@ -89,6 +89,7 @@ int gl_compat_has_compute(void);
     X(PFNGLUNIFORM1FPROC,             Uniform1f)                        \
     X(PFNGLUNIFORM1IPROC,             Uniform1i)                        \
     X(PFNGLUNIFORM3FPROC,             Uniform3f)                        \
+    X(PFNGLUNIFORM4FVPROC,            Uniform4fv)                       \
     X(PFNGLUSEPROGRAMPROC,            UseProgram)
 
 #define GL_COMPAT_DECLARE(type, name) extern type gl_compat_##name;
@@ -130,6 +131,7 @@ GL_COMPAT_COMPUTE_FUNCS(GL_COMPAT_DECLARE)
 #define glUniform1f            gl_compat_Uniform1f
 #define glUniform1i            gl_compat_Uniform1i
 #define glUniform3f            gl_compat_Uniform3f
+#define glUniform4fv           gl_compat_Uniform4fv
 #define glUseProgram           gl_compat_UseProgram
 #endif
 

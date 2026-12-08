@@ -35,6 +35,7 @@ APPS=(
     "room:"
     "rtdemo:"
     "showcase:"
+    "soccer:"
     "toon:"
 )
 
