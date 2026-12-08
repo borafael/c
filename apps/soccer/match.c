@@ -32,6 +32,8 @@
 #define KEEPER_HANDS     0.55f   /* extra reach inside the own box (dives) */
 #define KEEPER_CATCH     27.0f   /* faster shots are parried, not held */
 #define CONTROL_SPEED    7.5f    /* field players can't trap faster balls */
+#define PASS_ARRIVE      7.0f    /* m/s a pass still has at its target: firm
+                                  * enough that a rival only blocks it */
 #define PASS_AUTO_TIME   2.5f    /* receiver runs onto a pass by itself */
 #define PASS_CONTROL     15.0f   /* ... unless a team-mate played it (lofted
                                   * passes drop in fast) */
@@ -57,7 +59,8 @@
 #define THROW_SPEED_MAX  13.0f   /* m/s: throws are slow ... */
 #define THROW_LOFT       3.8f    /* ... and lofted */
 #define THROW_HEIGHT     1.7f    /* m: held up over the head, thrown from there */
-#define THROW_KEEP_AWAY  2.0f    /* rivals' distance at a throw-in */
+#define THROW_KEEP_AWAY  2.0f
+#define OFFSIDE_MARGIN   0.15f   /* m: level (or nearly) is onside */    /* rivals' distance at a throw-in */
 
 /* ------------------------------------------------------------------ RNG */
 
@@ -340,6 +343,8 @@ static void setup_kickoff(match *m) {
     b->orbit_angle = d > 0 ? 0.0f : (float)M_PI;   /* in front, toward the rival half */
     b->protect = PROTECT_TIME + KICKOFF_TIME;
     m->restart = RESTART_NONE;
+    m->offside_mask = 0;
+    m->offside_team = -1;
     m->restart_taker = -1;
     if (m->team[kt].human) m->team[kt].active = best;
     m->phase = PHASE_KICKOFF;
@@ -385,6 +390,43 @@ static void give_ball(match *m, int pid) {
     m->think[pid] = 0.0f;
 }
 
+float match_offside_line(const match *m, int team) {
+    /* Second-last opponent: the two deepest (keeper usually one). */
+    float d = team_dir(team), first = -1e9f, second = -1e9f;
+    for (int i = 0; i < m->n_per_team; i++) {
+        const player *o = &m->pl[match_pid(m, 1 - team, i)];
+        if (o->absent) continue;
+        float x = o->pos.x * d;
+        if (x > first) { second = first; first = x; }
+        else if (x > second) second = x;
+    }
+    return fmaxf(second, 0.0f);
+}
+
+int match_offside_position(const match *m, int pid) {
+    const player *q = &m->pl[pid];
+    if (m->cfg.practice || q->absent) return 0;
+    float d = team_dir(q->team), x = q->pos.x * d;
+    return x > m->ball.pos.x * d + OFFSIDE_MARGIN &&
+           x > match_offside_line(m, q->team) + OFFSIDE_MARGIN;
+}
+
+/* A kick by `kicker`: who is offside right now. Throw-ins, corners and
+ * goal kicks can't give offside (free kicks can). */
+static void note_offsides(match *m, int kicker) {
+    m->offside_mask = 0;
+    m->offside_team = -1;
+    if (kicker < 0 || m->cfg.practice) return;
+    if (m->phase == PHASE_RESTART && m->restart != RESTART_FREE_KICK) return;
+    int t = m->pl[kicker].team;
+    m->offside_team = t;
+    m->offside_kicker = kicker;
+    for (int i = 0; i < m->n_per_team; i++) {
+        int pid = match_pid(m, t, i);
+        if (pid != kicker && match_offside_position(m, pid)) m->offside_mask |= 1u << pid;
+    }
+}
+
 static void release_ball(match *m) {
     ball_t *b = &m->ball;
     player *p = &m->pl[b->carrier];
@@ -394,6 +436,7 @@ static void release_ball(match *m) {
     b->state = BALL_FREE;
     b->vel = b->kick_vel;
     m->kicks++;
+    note_offsides(m, b->last_touch);
     physics_world_set_enabled(m->world, b->body, 1);
     physics_world_set_position(m->world, b->body, b->pos);
     physics_world_set_velocity(m->world, b->body, b->vel);
@@ -452,14 +495,19 @@ int match_pass_to(match *m, int from, int to) {
     vector d = vector_sub(r->pos, a->pos);
     float dist = flat_len(d);
     /* Lead the runner: one estimate of the travel time is enough. */
-    float v0 = clampf(4.5f + ROLL_FRICTION * dist, 7.0f, 24.0f);
+    float v0 = clampf(PASS_ARRIVE + ROLL_FRICTION * dist, 8.0f, 24.0f);
     float t = logf(v0 / fmaxf(v0 - ROLL_FRICTION * dist, 1.0f)) / ROLL_FRICTION;
     vector target = vector_add(r->pos, vector_scale(flat(r->vel), clampf(t, 0.0f, 1.5f) * 0.8f));
-    d = vector_sub(target, a->pos);
-    dist = flat_len(d);
-    v0 = clampf(4.5f + ROLL_FRICTION * dist, 7.0f, 24.0f);
-    /* Long balls are chipped over the defence. */
-    float loft = dist > 20.0f ? 0.18f * dist : 0.0f;
+    return match_pass_at(m, from, to, target, 0);
+}
+
+int match_pass_at(match *m, int from, int to, vector target, int chip) {
+    player *a = &m->pl[from], *r = &m->pl[to];
+    vector d = vector_sub(target, a->pos);
+    float dist = flat_len(d);
+    float v0 = clampf(PASS_ARRIVE + ROLL_FRICTION * dist, 8.0f, 24.0f);
+    /* Long balls are chipped over the defence (and short ones when asked). */
+    float loft = dist > 20.0f ? 0.18f * dist : chip ? fmaxf(0.25f * dist, 3.0f) : 0.0f;
     if (loft > 0.0f) v0 *= 0.8f;
     if (!match_kick(m, from, d, v0, loft)) return 0;
     m->stats.passes++;
@@ -861,7 +909,7 @@ static void apply_human(match *m, int team, const match_input *in, float dt) {
         vector aim = ml > 0.2f ? p->want_dir : facing;
         if (in->pass) {
             int to = ai_pick_receiver(m, pid, aim, 0);
-            if (to >= 0) match_pass_to(m, pid, to);
+            if (to >= 0) ai_pass(m, pid, to);
             else match_kick(m, pid, aim, 13.0f, 0.0f);
         } else if (in->shoot_released) {
             vector g = vector_sub(match_attack_goal(m, team), p->pos);
@@ -896,6 +944,8 @@ static int ball_out(const match *m) {
            fabsf(b->pos.x) > m->p.half_len + BALL_RADIUS;
 }
 
+static void dead_ball(match *m, restart_kind kind, int team, vector spot);
+
 /* Dead ball: note what restart it gives and pause. */
 static void ball_went_out(match *m) {
     ball_t *b = &m->ball;
@@ -929,6 +979,12 @@ static void ball_went_out(match *m) {
                         signf(b->pos.z) * p->half_wid};
     }
 
+    dead_ball(m, kind, team, spot);
+}
+
+/* Stop play for a restart of `kind` by `team` at `spot`. */
+static void dead_ball(match *m, restart_kind kind, int team, vector spot) {
+    ball_t *b = &m->ball;
     /* A carried ball goes dead where it is. */
     if (b->state != BALL_FREE) {
         b->carrier = -1;
@@ -943,9 +999,13 @@ static void ball_went_out(match *m) {
     m->restart_team = team;
     m->restart_spot = spot;
     m->restart_taker = -1;
+    m->restart_offside = kind == RESTART_FREE_KICK;
+    m->offside_mask = 0;
+    m->offside_team = -1;
     if (kind == RESTART_THROW_IN) m->stats.throw_ins++;
     else if (kind == RESTART_CORNER) m->stats.corners++;
-    else m->stats.goal_kicks++;
+    else if (kind == RESTART_GOAL_KICK) m->stats.goal_kicks++;
+    else m->stats.offsides++;
     m->phase = PHASE_OUT;
     m->phase_time = 0.0f;
 }
@@ -970,6 +1030,8 @@ static void setup_restart(match *m) {
     vector aim;
     if (m->restart == RESTART_THROW_IN)
         aim = (vector){0.6f * team_dir(t), 0, -signf(spot.z)};
+    else if (m->restart == RESTART_FREE_KICK)
+        aim = (vector){team_dir(t), 0, 0};
     else if (m->restart == RESTART_CORNER)
         aim = vector_sub((vector){signf(spot.x) * (pt->half_len - pt->spot_dist), 0, 0}, flat(spot));
     else
@@ -1003,7 +1065,8 @@ static void setup_restart(match *m) {
 static void keep_back(match *m) {
     int rt = m->restart_team, t = 1 - rt;
     vector c = m->restart_spot;
-    float keep = m->restart == RESTART_CORNER ? clampf(m->p.circle_r, 5.0f, 9.15f) : THROW_KEEP_AWAY;
+    float keep = m->restart == RESTART_CORNER || m->restart == RESTART_FREE_KICK
+                     ? clampf(m->p.circle_r, 5.0f, 9.15f) : THROW_KEEP_AWAY;
     for (int i = 0; i < m->n_per_team; i++) {
         player *p = match_player(m, t, i);
         if (p->absent) continue;
@@ -1022,6 +1085,27 @@ static void keep_back(match *m) {
         p->pos.y = p->radius;
     }
     sync_player_bodies(m);
+}
+
+/* The ball's latest toucher against the offside snapshot of the last
+ * kick: an opponent clears it, a flagged team-mate is caught. */
+static int check_offside(match *m) {
+    int who = m->ball.last_touch;
+    if (m->offside_team < 0 || who < 0) return 0;
+    /* An opponent, or an onside team-mate receiving it, ends it. */
+    int flagged = (m->offside_mask & (1u << who)) != 0;
+    if (m->pl[who].team != m->offside_team || (!flagged && who != m->offside_kicker)) {
+        m->offside_mask = 0;
+        m->offside_team = -1;
+        return 0;
+    }
+    if (!flagged) return 0;
+    const pitch *p = &m->p;
+    vector at = m->pl[who].pos;
+    vector spot = {clampf(at.x, -p->half_len + 1.0f, p->half_len - 1.0f), BALL_RADIUS,
+                   clampf(at.z, -p->half_wid + 1.0f, p->half_wid - 1.0f)};
+    dead_ball(m, RESTART_FREE_KICK, 1 - m->pl[who].team, spot);
+    return 1;
 }
 
 /* ---------------------------------------------------------------- Tick */
@@ -1138,6 +1222,7 @@ void match_tick(match *m, const match_input *in) {
 
     int scorer;
     if (m->phase != PHASE_PLAY) return;
+    if (check_offside(m)) return;
     if (ball_in_goal(m, &scorer)) {
         /* Straight in from a throw-in doesn't count: it's just out. */
         if (m->restart == RESTART_THROW_IN && m->kicks == m->restart_kicks &&

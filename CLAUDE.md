@@ -152,7 +152,14 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   direct), corner, goal kick, with a dead-ball pause,
 │   │                     #   a frozen taker on the spot and rivals kept back
 │   │                     #   (match.c restarts, ai_take_restart); boards behind
-│   │                     #   the lines still stop the ball. Pitch sized by
+│   │                     #   the lines still stop the ball. Offside: team-mates
+│   │                     #   offside at a kick (not throw-in / corner / goal
+│   │                     #   kick) are flagged; the first of them to touch it
+│   │                     #   before an opponent gives an indirect free kick.
+│   │                     #   AI attacks: shape moves past the ball, forwards hold
+│   │                     #   the offside line, through balls into space
+│   │                     #   (ai_pass; also J), receivers sprint onto passes.
+│   │                     #   Pitch sized by
 │   │                     #   --players 3..11; ball in
 │   │                     #   libs/physics, players kinematic bodies. Sphere
 │   │                     #   textures are re-baked per frame (texgen.c) because

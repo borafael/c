@@ -17,6 +17,13 @@
  * straight in. Touches include deflections off a player (keeper parries
  * give corners). In practice every restart is yours.
  *
+ * Offside: at each kick (not from a throw-in, corner or goal kick) the
+ * kicker's team-mates in an offside position are noted: in the rival
+ * half, ahead of the ball and of the second-last opponent. If one of
+ * them is the next to touch the ball before any opponent does, it's
+ * offside: an indirect free kick to the defenders from where it
+ * happened, rivals kept back like at a corner. No offside in practice.
+ *
  * Possession: a player that touches a slow enough free ball captures it
  * and dribbles it: the ball sits at their feet in the direction they face
  * and swings round with them when they turn (a sharp turn leaves it
@@ -110,6 +117,7 @@ typedef enum {
     RESTART_THROW_IN,
     RESTART_CORNER,
     RESTART_GOAL_KICK,
+    RESTART_FREE_KICK,          /* indirect, after an offside */
 } restart_kind;
 
 typedef struct {
@@ -135,7 +143,7 @@ typedef struct {
 /* Counters for headless runs and tuning. */
 typedef struct {
     int passes, shots, steals, friendly_steals, saves, captures, slides, tackles;
-    int throw_ins, corners, goal_kicks;
+    int throw_ins, corners, goal_kicks, offsides;
 } match_stats;
 
 typedef struct match match;
@@ -185,6 +193,12 @@ struct match {
     int          restart_taker; /* pid, -1 until placed */
     vector       restart_spot;
     int          restart_kicks; /* match.kicks when it was taken */
+    int          restart_offside; /* the pending free kick is for offside */
+    /* Offside: team-mates of the last kicker who were offside when it was
+     * played (bit per pid); cleared once an opponent touches the ball. */
+    uint32_t     offside_mask;
+    int          offside_team;  /* whose kick it was, -1 none */
+    int          offside_kicker;
     uint64_t     rng;
     struct physics_world *world;
     /* AI scratch: per-team think timers. */
@@ -210,11 +224,20 @@ static inline float team_dir(int team) { return team == 0 ? 1.0f : -1.0f; }
 /* Centre of the goal `team` attacks, on the goal line. */
 vector match_attack_goal(const match *m, int team);
 int    match_in_own_box(const match *m, int team, vector p);
+/* The offside line for `team` attacking, as a distance up the pitch in
+ * its own frame (x * team_dir): the second-last opponent or halfway,
+ * whichever is further forward. */
+float  match_offside_line(const match *m, int team);
+/* Would `pid` be offside if a team-mate played the ball now? */
+int    match_offside_position(const match *m, int pid);
 float  match_rand(match *m);   /* [0, 1) */
 
 /* Kicks, used by both the AI and the human. Return 1 if the kick was
  * started. Only the carrier can kick. */
 int match_pass_to(match *m, int from_pid, int to_pid);
+/* A pass for `to_pid` played to a point (into space ahead of a runner);
+ * `chip` lifts it over whoever is in the way. */
+int match_pass_at(match *m, int from_pid, int to_pid, vector target, int chip);
 int match_kick(match *m, int pid, vector dir, float speed, float loft);
 int match_shoot(match *m, int pid, float aim_z, float power01);
 /* Slide tackle along `dir` (xz). Anyone but the carrier, off cooldown.
@@ -230,6 +253,9 @@ void ai_think(match *m, int pid, float dt);
 int  ai_pick_receiver(match *m, int pid, vector prefer, int require_open);
 /* Seconds for player `pid` to reach the free ball's path, and where. */
 float ai_intercept(const match *m, int pid, vector *at);
+/* Pass from `pid` to `to`: into the space ahead of them (a through ball)
+ * when they're ahead, onside and have room, else to their feet. */
+int  ai_pass(match *m, int pid, int to);
 /* The restart taker (match.restart_taker, holding the ball) plays it. */
 void ai_take_restart(match *m, int pid);
 

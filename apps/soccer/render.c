@@ -416,9 +416,10 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
         }
     } else if (m->phase == PHASE_OUT ||
                (m->phase == PHASE_RESTART && m->phase_time < 1.2f)) {
-        static const char *const NAMES[] = {"", "THROW-IN", "CORNER", "GOAL KICK"};
+        static const char *const NAMES[] = {"", "THROW-IN", "CORNER", "GOAL KICK", "FREE KICK"};
         const country *c = country_get(m->team[m->restart_team].country);
-        hud_text_center(t, h / 4, NAMES[m->restart], sc * 2, 0xFFFFFFFF);
+        const char *title = m->phase == PHASE_OUT && m->restart_offside ? "OFFSIDE" : NAMES[m->restart];
+        hud_text_center(t, h / 4, title, sc * 2, 0xFFFFFFFF);
         hud_text_center(t, h / 4 + 20 * sc, c->name, sc, argb(c->hud_rgb));
     } else if (m->phase == PHASE_KICKOFF && m->clock < 0.01f) {
         if (m->cfg.practice) snprintf(buf, sizeof buf, "%s PRACTICE", home->name);
