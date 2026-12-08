@@ -397,7 +397,7 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
         if (fmodf(m->time, 1.0f) < 0.6f) hud_circle(t, bx + 2 * sc, by + 9 * sc, 3 * sc, 0xFFE8302A, 1);
         hud_text(t, bx + 8 * sc, by + 2 * sc, "REPLAY", sc * 2, 0xFFFFFFFF);
         if (flags & HUD_REPLAY_SKIP) {
-            const char *hint = "SPACE SKIP";
+            const char *hint = "C CAMERA  SPACE SKIP";
             int s1 = sc > 1 ? sc - 1 : 1;
             hud_text(t, w - hud_text_width(hint, s1) - 6 * sc, by + 21 * sc, hint, s1, 0xFFD0D0D0);
         }

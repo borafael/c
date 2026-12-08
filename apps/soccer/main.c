@@ -25,7 +25,8 @@
  *   C camera (broadcast / tactical / follow)   R restart   H help
  *   M             toggle practice (no opponents, empty goals, endless)
  *   B             instant replay of the last seconds (goals are replayed
- *                 by themselves, slowing near the goal; SPACE / J / K skip)
+ *                 by themselves, slowing near the goal; C cycles the
+ *                 replay's camera, SPACE / J / K skip)
  *   TAB CPU / OpenGL   - / = render resolution   F11 fullscreen
  *   Menus: arrows / WASD or the mouse, ENTER selects, ESC back
  *

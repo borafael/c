@@ -75,6 +75,8 @@ typedef struct {
     replay        rp;
     long          goal_frame;      /* replay frame of the last goal, -1 none pending */
     int           goal_side;
+    int           replay_cam;      /* the replay's own camera: a cam_mode, or
+                                    * -1 behind the goal (goal replays) */
     match_phase   prev_phase;
     int           quit;
 } app;
@@ -335,7 +337,13 @@ static void play_key(app *a, SDL_Keycode key) {
         /* During a replay most keys skip it. */
         switch (key) {
         case SDLK_ESCAPE: case SDLK_p: pause_game(a); return;
-        case SDLK_c: break;
+        case SDLK_c:
+            /* Cycle the replay's camera (behind the goal first, for a
+             * goal), leaving the live one alone. */
+            a->replay_cam++;
+            if (a->replay_cam >= CAM_COUNT) a->replay_cam = a->rp.goal_side ? -1 : 0;
+            a->rc.cam_init = 0;
+            return;
         case SDLK_SPACE: case SDLK_j: case SDLK_k: case SDLK_b:
         case SDLK_RETURN: case SDLK_KP_ENTER:
             end_replay(a);
@@ -345,8 +353,10 @@ static void play_key(app *a, SDL_Keycode key) {
     }
     switch (key) {
     case SDLK_b:
-        if (a->m->phase != PHASE_FULLTIME && replay_start_last(&a->rp, INSTANT_REPLAY))
+        if (a->m->phase != PHASE_FULLTIME && replay_start_last(&a->rp, INSTANT_REPLAY)) {
+            a->replay_cam = ui.camera;
             a->rc.cam_init = 0;
+        }
         break;
     case SDLK_ESCAPE: case SDLK_p: pause_game(a); break;
     case SDLK_j: a->in.pass = 1; break;
@@ -420,7 +430,10 @@ static void advance(app *a, float dt, float *accum) {
         }
         if (a->goal_frame >= 0 && a->m->phase == PHASE_GOAL &&
             a->m->phase_time >= GOAL_REPLAY_DELAY) {
-            if (replay_start_goal(&a->rp, a->goal_frame, a->goal_side)) a->rc.cam_init = 0;
+            if (replay_start_goal(&a->rp, a->goal_frame, a->goal_side)) {
+                a->replay_cam = -1;
+                a->rc.cam_init = 0;
+            }
             a->goal_frame = -1;
             if (a->rp.active) return;
         }
@@ -443,10 +456,10 @@ static void advance(app *a, float dt, float *accum) {
 
 static void draw(app *a, float dt) {
     menu *mn = current_menu(a);
-    a->rc.cam = (cam_mode)ui.camera;
+    a->rc.cam = (cam_mode)(a->rp.active && a->replay_cam >= 0 ? a->replay_cam : ui.camera);
     /* A replay draws a recorded copy of the match instead of the live one. */
     const match *view = a->rp.active ? replay_frame(&a->rp) : a->m;
-    if (a->rp.active && a->rp.goal_side)
+    if (a->rp.active && a->replay_cam < 0)
         render_replay_camera(&a->rc, a->camera, view, a->rp.goal_side, dt);
     else
         render_camera(&a->rc, a->camera, view, dt);
