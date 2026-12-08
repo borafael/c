@@ -162,7 +162,8 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   copied into a 12 s ring; playback renders the copies
 │   │                     #   (render.c never touches the physics world). Goals
 │   │                     #   auto-replay from behind the goal, slowing near it;
-│   │                     #   B = instant replay; never starts across a kickoff /
+│   │                     #   B = instant replay; C cycles the replay's own camera
+│   │                     #   (live one untouched); never starts across a kickoff /
 │   │                     #   restart teleport.
 │   │                     #   No shadows (renderer has no shadow rays). Files: main.c
 │   │                     #   (flags, headless) -> app.c (window, screens, input);
