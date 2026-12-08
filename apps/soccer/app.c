@@ -7,6 +7,7 @@
 #include "flags.h"
 #include "hud.h"
 #include "menu.h"
+#include "replay.h"
 #include "ui.h"
 
 #include "renderer.h"
@@ -41,6 +42,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #define FULLTIME_MENU_DELAY 2.5f   /* let FULL TIME sink in before the menu */
 #define ATTRACT_MINUTES 2.0f       /* the match behind the title screen */
 #define ATTRACT_NEXT 4.0f          /* seconds after its full time: kick off again */
+#define REPLAY_SECONDS 12.0f       /* how much play is kept for replays */
+#define GOAL_REPLAY_DELAY 1.2f     /* celebrate a moment, then show the goal again */
+#define INSTANT_REPLAY 6.0f        /* B: the last seconds again */
 
 typedef struct {
     SDL_Window   *window;
@@ -68,6 +72,10 @@ typedef struct {
     float         ui_t;            /* menu pulse clock */
     match_input   in;
     int           shoot_state;     /* see read_held_keys */
+    replay        rp;
+    long          goal_frame;      /* replay frame of the last goal, -1 none pending */
+    int           goal_side;
+    match_phase   prev_phase;
     int           quit;
 } app;
 
@@ -154,6 +162,9 @@ static void set_match(app *a, const match_config *c) {
     match_destroy(a->m);
     a->m = nm;
     render_sync(&a->rc, a->m);
+    replay_clear(&a->rp);
+    a->goal_frame = -1;
+    a->prev_phase = a->m->phase;
     a->rc.cam_init = 0;
     a->over_t = 0.0f;
     a->help_t = 0.0f;
@@ -313,13 +324,41 @@ static void menu_input(app *a, menu *m, const SDL_Event *e) {
 }
 
 /* Keys while playing. */
+static void end_replay(app *a) {
+    replay_stop(&a->rp);
+    a->rc.cam_init = 0;     /* cut straight back to the live camera */
+    a->shoot_state = 1;     /* a K that skipped it doesn't also shoot */
+}
+
 static void play_key(app *a, SDL_Keycode key) {
+    if (a->rp.active) {
+        /* During a replay most keys skip it. */
+        switch (key) {
+        case SDLK_ESCAPE: case SDLK_p: pause_game(a); return;
+        case SDLK_c: break;
+        case SDLK_SPACE: case SDLK_j: case SDLK_k: case SDLK_b:
+        case SDLK_RETURN: case SDLK_KP_ENTER:
+            end_replay(a);
+            return;
+        default: return;
+        }
+    }
     switch (key) {
+    case SDLK_b:
+        if (a->m->phase != PHASE_FULLTIME && replay_start_last(&a->rp, INSTANT_REPLAY))
+            a->rc.cam_init = 0;
+        break;
     case SDLK_ESCAPE: case SDLK_p: pause_game(a); break;
     case SDLK_j: a->in.pass = 1; break;
     case SDLK_SPACE: a->in.slide = 1; break;
     case SDLK_l: case SDLK_q: a->in.switch_player = 1; break;
-    case SDLK_r: match_restart(a->m); a->rc.cam_init = 0; a->over_t = 0.0f; break;
+    case SDLK_r:
+        match_restart(a->m);
+        replay_clear(&a->rp);
+        a->goal_frame = -1;
+        a->rc.cam_init = 0;
+        a->over_t = 0.0f;
+        break;
     case SDLK_c: ui.camera = (ui.camera + 1) % CAM_COUNT; break;
     case SDLK_m:
         /* Practice <-> match: a fresh match with the other setting. */
@@ -358,13 +397,32 @@ static void read_held_keys(app *a) {
 static void advance(app *a, float dt, float *accum) {
     int human = a->screen == SCREEN_PLAY && a->m->cfg.human_team >= 0;
     int running = a->screen == SCREEN_PLAY || a->attract;
+    if (a->rp.active) {
+        /* The match waits while a replay shows. */
+        *accum = 0.0f;
+        a->in.pass = a->in.switch_player = a->in.shoot_released = a->in.slide = 0;
+        if (running && !replay_step(&a->rp, dt)) end_replay(a);
+        return;
+    }
     if (running) {
         *accum += dt;
         while (*accum >= SIM_DT) {
             match_tick(a->m, human ? &a->in : NULL);
+            replay_record(&a->rp, a->m);
+            if (a->m->phase == PHASE_GOAL && a->prev_phase != PHASE_GOAL) {
+                a->goal_frame = a->rp.total - 1;
+                a->goal_side = a->m->ball.pos.x >= 0.0f ? 1 : -1;
+            }
+            a->prev_phase = a->m->phase;
             /* Edges are consumed by the first tick that sees them. */
             a->in.pass = a->in.switch_player = a->in.shoot_released = a->in.slide = 0;
             *accum -= SIM_DT;
+        }
+        if (a->goal_frame >= 0 && a->m->phase == PHASE_GOAL &&
+            a->m->phase_time >= GOAL_REPLAY_DELAY) {
+            if (replay_start_goal(&a->rp, a->goal_frame, a->goal_side)) a->rc.cam_init = 0;
+            a->goal_frame = -1;
+            if (a->rp.active) return;
         }
     } else {
         *accum = 0.0f;
@@ -386,13 +444,19 @@ static void advance(app *a, float dt, float *accum) {
 static void draw(app *a, float dt) {
     menu *mn = current_menu(a);
     a->rc.cam = (cam_mode)ui.camera;
-    render_camera(&a->rc, a->camera, a->m, dt);
-    render_build(&a->rc, a->s, a->m);
+    /* A replay draws a recorded copy of the match instead of the live one. */
+    const match *view = a->rp.active ? replay_frame(&a->rp) : a->m;
+    if (a->rp.active && a->rp.goal_side)
+        render_replay_camera(&a->rc, a->camera, view, a->rp.goal_side, dt);
+    else
+        render_camera(&a->rc, a->camera, view, dt);
+    render_build(&a->rc, a->s, view);
     rt_renderer_render(a->active, a->s, a->camera, &a->viewport, a->pixels, NULL);
     int flags = 0;
-    if (a->screen == SCREEN_PLAY && a->help_t < HELP_SECONDS) flags |= HUD_HELP;
+    if (a->screen == SCREEN_PLAY && a->help_t < HELP_SECONDS && !a->rp.active) flags |= HUD_HELP;
     if (mn) flags |= HUD_NO_BANNERS;
-    render_hud(&a->rc, a->m, a->pixels, a->render_w, a->render_h, flags);
+    if (a->rp.active) flags |= HUD_REPLAY | (a->screen == SCREEN_PLAY ? HUD_REPLAY_SKIP : 0);
+    render_hud(&a->rc, view, a->pixels, a->render_w, a->render_h, flags);
     if (mn) {
         ui_refresh(a->active == a->gpu_rnd, a->cpu_rnd && (a->gpu_rnd || a->gpu_avail),
                    a->render_h);
@@ -465,11 +529,12 @@ int run_app(const app_options *o) {
     a.active = a.cpu_rnd;   /* the GPU one, if wanted, once the window shows */
 
     a.m = match_create(&o->mc);
-    if (!a.m || !render_init(&a.rc, a.m)) {
+    if (!a.m || !render_init(&a.rc, a.m) || !replay_init(&a.rp, REPLAY_SECONDS)) {
         fprintf(stderr, "match setup failed\n");
         SDL_Quit();
         return 1;
     }
+    a.goal_frame = -1;
     a.s = scene_create();
     a.camera = scene_camera_create((vector){0, 10, -20}, (vector){0, -0.5f, 1});
     glGenTextures(1, &a.tex);
@@ -553,6 +618,7 @@ int run_app(const app_options *o) {
     if (a.gpu_rnd) rt_renderer_destroy(a.gpu_rnd);
     free(a.pixels);
     render_dispose(&a.rc);
+    replay_free(&a.rp);
     match_destroy(a.m);
     scene_camera_destroy(a.camera);
     scene_destroy(a.s);

@@ -158,6 +158,12 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   textures are re-baked per frame (texgen.c) because
 │   │                     #   image textures ignore world_to_obj: players roll
 │   │                     #   (rotated flag lookup), ball = per-texel panel lookup.
+│   │                     #   Replays (replay.c): every tick the match struct is
+│   │                     #   copied into a 12 s ring; playback renders the copies
+│   │                     #   (render.c never touches the physics world). Goals
+│   │                     #   auto-replay from behind the goal, slowing near it;
+│   │                     #   B = instant replay; never starts across a kickoff /
+│   │                     #   restart teleport.
 │   │                     #   No shadows (renderer has no shadow rays). Files: main.c
 │   │                     #   (flags, headless) -> app.c (window, screens, input);
 │   │                     #   match.c (rules, possession, kicks), ai.c, render.c
@@ -246,7 +252,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/barrier/barrier                   # Game prototype
 ./apps/racer/racer                       # Anti-grav racer prototype (A/D strafe, W/S boost/brake)
 ./apps/ricochet/ricochet                 # Sphere FPS: title menu (START / HIGH SCORES / OPTIONS / QUIT), ESC or P pauses (WASD + mouse, hold LMB/SPACE to fire, hold RMB/G to charge a grenade and release to throw it (bursts on first contact into N of your spheres; wheel or Q/E sets N), walk over spheres to recollect, R restart, V cycle render resolution, TAB CPU/GPU; GPU by default when available; --cpu, --bot (skips the title), --fullscreen, --no-reflections, --ammo N magazine size (default 40), --start-ammo N rounds in hand at start, rest scattered on the floor, --wave N starting wave, --level FILE, F5 reloads the level file)
-./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --no-menu skips it, --list-teams)
+./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, B replay, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --no-menu skips it, --list-teams)
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
