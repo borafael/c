@@ -35,9 +35,14 @@ void render_sync(render_ctx *r, const match *m);
 void render_build(render_ctx *r, scene *s, const match *m);
 /* Ease the camera toward the action; dt <= 0 snaps. */
 void render_camera(render_ctx *r, scene_camera *cam, const match *m, float dt);
+/* Replay of a goal: high behind the goal at x = side * half_len, from
+ * the crowd, following the ball. dt <= 0 snaps. */
+void render_replay_camera(render_ctx *r, scene_camera *cam, const match *m, int side, float dt);
 enum {
     HUD_HELP       = 1,   /* the controls strip at the bottom */
     HUD_NO_BANNERS = 2,   /* a menu is open: skip GOAL / kickoff / FULL TIME */
+    HUD_REPLAY     = 4,   /* showing a recorded frame: REPLAY tag, no banners */
+    HUD_REPLAY_SKIP = 8,  /* ... and how to skip it */
 };
 void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
                 int flags);

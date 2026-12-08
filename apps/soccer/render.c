@@ -318,6 +318,29 @@ void render_camera(render_ctx *r, scene_camera *cam, const match *m, float dt) {
     scene_camera_place(cam, pos, vector_normalize(vector_sub(look, pos)));
 }
 
+void render_replay_camera(render_ctx *r, scene_camera *cam, const match *m, int side, float dt) {
+    const pitch *p = &m->p;
+    float s = side < 0 ? -1.0f : 1.0f;
+    /* Follow the ball, but never look nearer than a few metres out from
+     * the goal line: the goal stays in the bottom of the frame. */
+    vector ball = m->ball.pos;
+    float near = p->half_len - fmaxf(p->box_depth * 0.6f, 6.0f);
+    float bx = s > 0.0f ? fminf(ball.x, near) : fmaxf(ball.x, -near);
+    vector want = {bx, 0.5f * ball.y, ball.z * 0.8f};
+    if (!r->cam_init || dt <= 0.0f) {
+        r->cam_target = want;
+        r->cam_init = 1;
+    } else {
+        float k = 1.0f - expf(-dt * 4.0f);
+        r->cam_target = vector_add(r->cam_target, vector_scale(vector_sub(want, r->cam_target), k));
+    }
+    r->cam_follow = -1;
+    /* High in the end stand, over its top tier (8 m behind the boards,
+     * 4.6 m up), drifting a little across with the play. */
+    vector pos = {s * (p->half_len + p->margin + 7.0f), 12.0f, r->cam_target.z * 0.35f};
+    scene_camera_place(cam, pos, vector_normalize(vector_sub(r->cam_target, pos)));
+}
+
 /* ---------------------------------------------------------------- HUD */
 
 static uint32_t argb(uint32_t rgb) { return 0xFF000000u | rgb; }
@@ -366,8 +389,22 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
         hud_text(t, x, 6 * sc, buf, sc, 0xFFD0D0D0);
     }
 
-    if (flags & HUD_NO_BANNERS) {
-        /* the menu covers the middle of the screen */
+    if (flags & HUD_REPLAY) {
+        /* Top right: a blinking dot and REPLAY. */
+        int tw = hud_text_width("REPLAY", sc * 2);
+        int bx = w - tw - 18 * sc, by = 4 * sc;
+        hud_blend_rect(t, bx - 4 * sc, by, tw + 18 * sc, 18 * sc, 0x000000, 0.55f);
+        if (fmodf(m->time, 1.0f) < 0.6f) hud_circle(t, bx + 2 * sc, by + 9 * sc, 3 * sc, 0xFFE8302A, 1);
+        hud_text(t, bx + 8 * sc, by + 2 * sc, "REPLAY", sc * 2, 0xFFFFFFFF);
+        if (flags & HUD_REPLAY_SKIP) {
+            const char *hint = "SPACE SKIP";
+            int s1 = sc > 1 ? sc - 1 : 1;
+            hud_text(t, w - hud_text_width(hint, s1) - 6 * sc, by + 21 * sc, hint, s1, 0xFFD0D0D0);
+        }
+    }
+
+    if (flags & (HUD_NO_BANNERS | HUD_REPLAY)) {
+        /* a menu covers the middle of the screen, or it's a replay */
     } else if (m->phase == PHASE_GOAL) {
         int big = sc * 3;
         if (m->cfg.practice && m->last_scorer_team == 1) {
@@ -396,7 +433,7 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
     }
 
     /* Shot power. */
-    if (m->charge > 0.0f) {
+    if (m->charge > 0.0f && !(flags & HUD_REPLAY)) {
         int bw2 = 60 * sc, bh = 4 * sc, bx = (w - bw2) / 2, by = h - 14 * sc;
         hud_blend_rect(t, bx - sc, by - sc, bw2 + 2 * sc, bh + 2 * sc, 0x000000, 0.6f);
         /* Red from 2/3: fast enough (13 + 21 * charge m/s) that the keeper
@@ -407,7 +444,7 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
 
     if (flags & HUD_HELP) {
         const char *l1 = "WASD MOVE  SHIFT SPRINT  J PASS  K HOLD SHOOT  SPACE SLIDE  L SWITCH";
-        const char *l2 = "ESC MENU  C CAMERA  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
+        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
         int s1 = sc > 1 ? sc - 1 : 1;
         hud_blend_rect(t, 0, h - 22 * s1, w, 22 * s1, 0x000000, 0.45f);
         hud_text_center(t, h - 19 * s1, l1, s1, 0xFFFFFFFF);
