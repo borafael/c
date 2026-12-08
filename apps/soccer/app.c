@@ -48,6 +48,8 @@ typedef struct {
     char          gpu[96];         /* GL_RENDERER, shown in the title bar */
     int           window_w, window_h;
     rt_renderer  *cpu_rnd, *gpu_rnd, *active;
+    int           gpu_avail;       /* OpenGL backend built and not failed;
+                                    * gpu_rnd is created on first use */
     GLuint        tex, fbo;
     uint32_t     *pixels;
     int           render_scale, render_w, render_h;
@@ -112,8 +114,33 @@ static void app_step_res(app *a, int dir) {
     app_resize(a);
 }
 
+/* Create the OpenGL renderer the first time it's wanted. Its constructor
+ * compiles one big compute shader, which some drivers (NVIDIA) take
+ * minutes over on a first run, before their disk cache has it; doing it
+ * lazily keeps that off the way to the title screen, and a notice on the
+ * last frame says why the window froze. */
+static int ensure_gpu(app *a) {
+    if (a->gpu_rnd) return 1;
+    if (!a->gpu_avail) return 0;
+    hud_target t = {a->pixels, a->render_w, a->render_h};
+    int sc = a->render_h / 150 > 0 ? a->render_h / 150 : 1;
+    hud_tint(t, 0x04140Au, 0.7f);
+    hud_text_center(t, a->render_h / 2 - 8 * sc, "PREPARING THE GPU RENDERER", 2 * sc, 0xFFF4F7F0u);
+    hud_text_center(t, a->render_h / 2 + 12 * sc, "THE FIRST RUN ON A NEW DRIVER CAN TAKE A WHILE", sc, 0xFF9DBBA4u);
+    display_pixels(a);
+    SDL_GL_SwapWindow(a->window);
+    SDL_PumpEvents();
+    fprintf(stderr, "Compiling the OpenGL renderer...\n");
+    Uint32 t0 = SDL_GetTicks();
+    a->gpu_rnd = rt_renderer_create(RT_BACKEND_OPENGL);
+    fprintf(stderr, "  %s after %.1f s\n", a->gpu_rnd ? "ready" : "failed",
+            (SDL_GetTicks() - t0) / 1000.0f);
+    if (!a->gpu_rnd) a->gpu_avail = 0;
+    return a->gpu_rnd != NULL;
+}
+
 static void app_toggle_backend(app *a) {
-    if (a->active == a->cpu_rnd && a->gpu_rnd) a->active = a->gpu_rnd;
+    if (a->active == a->cpu_rnd && ensure_gpu(a)) a->active = a->gpu_rnd;
     else if (a->cpu_rnd) a->active = a->cpu_rnd;
     fprintf(stderr, "Renderer: %s\n", rt_renderer_name(a->active));
 }
@@ -367,7 +394,8 @@ static void draw(app *a, float dt) {
     if (mn) flags |= HUD_NO_BANNERS;
     render_hud(&a->rc, a->m, a->pixels, a->render_w, a->render_h, flags);
     if (mn) {
-        ui_refresh(a->active == a->gpu_rnd, a->cpu_rnd && a->gpu_rnd, a->render_h);
+        ui_refresh(a->active == a->gpu_rnd, a->cpu_rnd && (a->gpu_rnd || a->gpu_avail),
+                   a->render_h);
         menu_draw(mn, (hud_target){a->pixels, a->render_w, a->render_h}, a->ui_t);
     }
     display_pixels(a);
@@ -428,14 +456,13 @@ int run_app(const app_options *o) {
         return 1;
     }
     a.cpu_rnd = rt_renderer_available(RT_BACKEND_CPU) ? rt_renderer_create(RT_BACKEND_CPU) : NULL;
-    a.gpu_rnd = rt_renderer_available(RT_BACKEND_OPENGL) ? rt_renderer_create(RT_BACKEND_OPENGL) : NULL;
-    if (!a.cpu_rnd && !a.gpu_rnd) {
+    a.gpu_avail = rt_renderer_available(RT_BACKEND_OPENGL);
+    if (!a.cpu_rnd && !a.gpu_avail) {
         fprintf(stderr, "No renderers available\n");
         SDL_Quit();
         return 1;
     }
-    a.active = (o->prefer_gpu && a.gpu_rnd) ? a.gpu_rnd : (a.cpu_rnd ? a.cpu_rnd : a.gpu_rnd);
-    fprintf(stderr, "Renderer: %s\n", rt_renderer_name(a.active));
+    a.active = a.cpu_rnd;   /* the GPU one, if wanted, once the window shows */
 
     a.m = match_create(&o->mc);
     if (!a.m || !render_init(&a.rc, a.m)) {
@@ -458,6 +485,13 @@ int run_app(const app_options *o) {
 
     if (o->no_menu) start_game(&a);
     else enter_title(&a);
+    if ((o->prefer_gpu || !a.cpu_rnd) && ensure_gpu(&a)) a.active = a.gpu_rnd;
+    if (!a.active) {
+        fprintf(stderr, "No renderers available\n");
+        SDL_Quit();
+        return 1;
+    }
+    fprintf(stderr, "Renderer: %s\n", rt_renderer_name(a.active));
 
     float accum = 0.0f;
     Uint32 last = SDL_GetTicks(), fps_last = last;
@@ -503,8 +537,8 @@ int run_app(const app_options *o) {
             snprintf(title, sizeof title, "Sphere Soccer  %s %d - %d %s | %s%s%s %d FPS (%.1f ms, %dx%d)",
                      country_get(m->team[0].country)->code, m->team[0].score,
                      m->team[1].score, country_get(m->team[1].country)->code,
-                     rt_renderer_name(a.active), a.active == a.gpu_rnd ? " on " : "",
-                     a.active == a.gpu_rnd ? a.gpu : "", fps_frames,
+                     rt_renderer_name(a.active), a.gpu_rnd && a.active == a.gpu_rnd ? " on " : "",
+                     a.gpu_rnd && a.active == a.gpu_rnd ? a.gpu : "", fps_frames,
                      fps_frames ? render_ms / fps_frames : 0.0, a.render_w, a.render_h);
             SDL_SetWindowTitle(a.window, title);
             fps_frames = 0;
