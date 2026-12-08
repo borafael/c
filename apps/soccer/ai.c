@@ -123,17 +123,38 @@ static int team_has_ball(const match *m, int team) {
     return m->ball.carrier >= 0 && m->pl[m->ball.carrier].team == team;
 }
 
+/* Where a player wants to be, in its team's frame scaled to [-1, 1]
+ * (own goal line -> rival goal line), then to world. */
 static vector formation_spot(match *m, const player *p) {
-    float d = team_dir(p->team);
-    float bx = clampf(m->ball.pos.x * d / m->p.half_len, -1.0f, 1.0f);
+    float d = team_dir(p->team), hl = m->p.half_len;
+    float bx = clampf(m->ball.pos.x * d / hl, -1.0f, 1.0f);
     float bz = clampf(m->ball.pos.z / m->p.half_wid, -1.0f, 1.0f);
-    float push = team_has_ball(m, p->team) ? 0.14f : -0.10f;
-    if (p->role == ROLE_FWD && team_has_ball(m, p->team)) push += 0.12f;
-    float tx = clampf(p->home.x * 0.6f + bx * 0.42f + push, -0.88f, 0.9f);
-    /* Defenders never sit higher than the ball when defending. */
-    if (p->role == ROLE_DEF && !team_has_ball(m, p->team)) tx = fminf(tx, bx - 0.05f);
-    float tz = clampf(p->home.z * 0.85f + bz * 0.28f, -0.9f, 0.9f);
-    return (vector){tx * m->p.half_len * d, p->radius, tz * m->p.half_wid};
+    int ours = team_has_ball(m, p->team);
+    float tx, tz;
+    if (ours) {
+        /* Attacking: the shape moves up with the ball and past it.
+         * Forwards run in behind, up to the offside line; midfielders
+         * get level with or beyond the ball to offer passes; defenders
+         * step up behind them. */
+        tx = p->home.x * 0.5f + bx * 0.55f + 0.18f;
+        if (p->role == ROLE_FWD) tx = fmaxf(tx, bx + 0.30f);
+        else if (p->role == ROLE_MID) tx = fmaxf(tx, bx + 0.08f);
+        else tx = fmaxf(tx, bx - 0.40f);
+        /* Onside: a stride short of the line (the ball itself is never
+         * offside, so a run level with the ball is always fine). */
+        float line = fmaxf(match_offside_line(m, p->team), m->ball.pos.x * d) / hl;
+        tx = fminf(tx, line - 0.8f / hl);
+        tx = clampf(tx, -0.85f, 0.92f);
+        /* Stretch the play: forwards wide, everyone else spread. */
+        float wide = p->role == ROLE_FWD ? 1.0f : 0.9f;
+        tz = clampf(p->home.z * wide + bz * 0.22f, -0.9f, 0.9f);
+    } else {
+        tx = clampf(p->home.x * 0.6f + bx * 0.42f - 0.10f, -0.88f, 0.9f);
+        /* Defenders never sit higher than the ball when defending. */
+        if (p->role == ROLE_DEF) tx = fminf(tx, bx - 0.05f);
+        tz = clampf(p->home.z * 0.85f + bz * 0.28f, -0.9f, 0.9f);
+    }
+    return (vector){tx * hl * d, p->radius, tz * m->p.half_wid};
 }
 
 /* -------------------------------------------------------------- Passes */
@@ -147,6 +168,7 @@ int ai_pick_receiver(match *m, int pid, vector prefer, int require_open) {
     for (int i = 0; i < m->n_per_team; i++) {
         int tid = match_pid(m, a->team, i);
         if (tid == pid || m->pl[tid].absent) continue;
+        if (match_offside_position(m, tid)) continue;
         player *t = &m->pl[tid];
         float dist = flat_dist(a->pos, t->pos);
         if (dist < 3.5f || dist > 1.6f * m->p.half_len) continue;
@@ -154,7 +176,8 @@ int ai_pick_receiver(match *m, int pid, vector prefer, int require_open) {
         float align = pl > 1e-3f ? vector_dot(to, vector_scale(prefer, 1.0f / pl)) : 0.0f;
         if (pl > 1e-3f && align < 0.3f) continue;
         float lane = lane_open(m, a->team, a->pos, t->pos, 0);
-        if (require_open && lane < LANE_CLEAR) continue;
+        /* Longer passes give rivals longer to get across. */
+        if (require_open && lane < LANE_CLEAR + 0.05f * dist) continue;
         float fwd = (t->pos.x - a->pos.x) * d / m->p.half_len;
         float space = fminf(nearest_rival(m, a->team, t->pos, NULL), 8.0f);
         float s = 2.0f * fwd + 0.25f * space + 0.4f * fminf(lane, 4.0f) - 0.03f * dist + 3.0f * align;
@@ -162,6 +185,50 @@ int ai_pick_receiver(match *m, int pid, vector prefer, int require_open) {
         if (s > best_s) { best_s = s; best = tid; }
     }
     return best;
+}
+
+/* Room ahead of a receiver for a through ball: the point to play it to,
+ * if the receiver gets there before any rival. */
+static int through_target(match *m, int pid, int to, vector *target) {
+    const player *a = &m->pl[pid], *r = &m->pl[to];
+    float d = team_dir(r->team);
+    if ((r->pos.x - a->pos.x) * d < 3.0f || r->role == ROLE_GK) return 0;
+    float room = m->p.half_len - r->pos.x * d - 5.0f;
+    float lead = fminf(room, 10.0f);
+    if (lead < 4.0f) return 0;
+    vector t = {r->pos.x + d * lead, BALL_RADIUS, r->pos.z * 0.8f};
+    /* The runner (at a sprint) must beat every rival to it. */
+    float mine = flat_dist(r->pos, t) / (PLAYER_SPEED_AI * 1.2f);
+    for (int i = 0; i < m->n_per_team; i++) {
+        const player *o = match_player(m, 1 - r->team, i);
+        if (o->absent) continue;
+        float speed = o->role == ROLE_GK ? 6.5f : PLAYER_SPEED_AI;
+        float reach = o->role == ROLE_GK ? 1.5f : 0.6f;
+        if ((flat_dist(o->pos, t) - reach) / speed < mine + 0.15f) return 0;
+    }
+    *target = t;
+    return 1;
+}
+
+int ai_pass(match *m, int pid, int to) {
+    vector t;
+    if (through_target(m, pid, to, &t)) {
+        int chip = lane_open(m, m->pl[pid].team, m->pl[pid].pos, t, 1) < LANE_CLEAR;
+        if (match_pass_at(m, pid, to, t, chip)) return 1;
+    }
+    return match_pass_to(m, pid, to);
+}
+
+/* A forward with room to run into behind the defence, if any. */
+static int through_runner(match *m, int pid) {
+    const player *a = &m->pl[pid];
+    for (int i = 1; i < m->n_per_team; i++) {
+        int tid = match_pid(m, a->team, i);
+        if (tid == pid || m->pl[tid].absent || match_offside_position(m, tid)) continue;
+        vector t;
+        if (through_target(m, pid, tid, &t)) return tid;
+    }
+    return -1;
 }
 
 /* ------------------------------------------------------------- Roles */
@@ -194,6 +261,12 @@ static void think_carrier(match *m, int pid, float dt) {
                 return;
             }
         }
+        /* A team-mate with room behind the defence: put them through. */
+        int runner = through_runner(m, pid);
+        if (runner >= 0 && match_rand(m) < 0.35f) {
+            ai_pass(m, pid, runner);
+            return;
+        }
         /* Every possession gets its own patience. */
         float patience = 0.9f + 1.8f * match_rand(m);
         /* With open grass ahead, keep running: patience only runs out
@@ -202,7 +275,7 @@ static void think_carrier(match *m, int pid, float dt) {
         if ((pressure < PRESSURE_DIST && match_rand(m) < 0.55f) || impatient) {
             int to = ai_pick_receiver(m, pid, (vector){0, 0, 0}, 1);
             if (to >= 0) {
-                match_pass_to(m, pid, to);
+                ai_pass(m, pid, to);
                 return;
             }
         }
@@ -301,6 +374,16 @@ void ai_think(match *m, int pid, float dt) {
     if (p->role == ROLE_GK) { think_keeper(m, pid, dt); return; }
     if (b->carrier == pid) { think_carrier(m, pid, dt); return; }
 
+    if (m->pass_to == pid && b->state == BALL_FREE) {
+        /* A pass is coming: go and meet it. */
+        vector at;
+        ai_intercept(m, pid, &at);
+        seek(p, at, 1.0f);
+        p->want_speed = 1.0f;
+        p->sprint = flat_dist(p->pos, at) > 3.0f;
+        return;
+    }
+
     int ours = team_has_ball(m, p->team);
     vector spot = formation_spot(m, p);
 
@@ -314,7 +397,10 @@ void ai_think(match *m, int pid, float dt) {
                                     : (vector){0, 0, p->index & 1 ? 1.0f : -1.0f};
             spot = vector_add(c->pos, vector_scale(dirv, MATE_CLEARANCE + 2.0f));
         }
-        seek(p, spot, 0.9f);
+        seek(p, spot, 1.0f);
+        /* Get forward to support: sprint when well short of the spot. */
+        float d = team_dir(p->team);
+        if ((spot.x - p->pos.x) * d > 4.0f && flat_dist(p->pos, spot) > 6.0f) p->sprint = 1;
         /* Never wander onto it by accident. */
         vector from_c = flat(vector_sub(p->pos, c->pos));
         float fl = flat_len(from_c);
@@ -431,6 +517,14 @@ void ai_take_restart(match *m, int pid) {
             m->pass_to = best;
             m->pass_time = 0.0f;
         }
+        return;
+    }
+    case RESTART_FREE_KICK: {
+        /* Indirect: play it to a team-mate, forwards if possible; else
+         * lift it towards the box for someone to run onto. */
+        int to = ai_pick_receiver(m, pid, (vector){0, 0, 0}, 1);
+        if (to >= 0) match_pass_to(m, pid, to);
+        else match_kick(m, pid, dir_to(p->pos, match_attack_goal(m, p->team)), 18.0f, 6.0f);
         return;
     }
     case RESTART_GOAL_KICK:
