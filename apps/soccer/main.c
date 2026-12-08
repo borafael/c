@@ -3,9 +3,10 @@
  *
  * Every player is a sphere wearing its country's flag; the ball is a
  * real-looking (much smaller) ball. Touch a slow ball to capture it and
- * it orbits you until you pass or shoot; any other sphere that touches
- * the orbiting ball takes it — rivals and team-mates alike. See match.h
- * for the rules and what makes the goalkeeper different.
+ * you dribble it, at your feet in the direction you run, until you pass
+ * or shoot; any other sphere that touches it takes it — rivals and
+ * team-mates alike. Throw-ins, corners and goal kicks when it goes out.
+ * See match.h for the rules and what makes the goalkeeper different.
  *
  * The game opens on a title menu (over an AI-vs-AI match of the chosen
  * teams): mode, teams, players, minutes and which side you control.
@@ -77,10 +78,11 @@ static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
 
 static void print_result(const match *m) {
     const country *a = country_get(m->team[0].country), *b = country_get(m->team[1].country);
-    printf("%s %d - %d %s  (%.0f s played)  passes %d  shots %d  saves %d  steals %d (%d friendly)  slides %d (%d won it)  captures %d\n",
+    printf("%s %d - %d %s  (%.0f s played)  passes %d  shots %d  saves %d  steals %d (%d friendly)  slides %d (%d won it)  captures %d  throw-ins %d  corners %d  goal kicks %d\n",
            a->code, m->team[0].score, m->team[1].score, b->code, m->clock,
            m->stats.passes, m->stats.shots, m->stats.saves, m->stats.steals, m->stats.friendly_steals,
-           m->stats.slides, m->stats.tackles, m->stats.captures);
+           m->stats.slides, m->stats.tackles, m->stats.captures,
+           m->stats.throw_ins, m->stats.corners, m->stats.goal_kicks);
 }
 
 static int run_headless(const options *o) {

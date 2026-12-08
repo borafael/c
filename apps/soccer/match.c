@@ -20,7 +20,11 @@
 #define PLAYER_ACCEL     24.0f
 #define TURN_RATE        9.0f    /* rad/s, how fast the flag swings round */
 
-#define ORBIT_REVS       1.15f   /* orbits per second while dribbling */
+#define DRIBBLE_TURN     7.0f    /* rad/s the ball swings round to the new
+                                  * heading: a bit slower than the player
+                                  * turns, so a sharp turn exposes it */
+#define DRIBBLE_PUSH     0.30f   /* m the ball runs ahead between touches */
+#define DRIBBLE_STRIDE   1.8f    /* m run per touch */
 #define WINDUP_REVS      5.0f    /* while swinging round to kick */
 #define ORBIT_GAP        0.08f
 
@@ -46,6 +50,14 @@
 
 #define KICKOFF_TIME     1.6f
 #define GOAL_TIME        2.8f
+
+#define OUT_TIME         1.0f    /* dead-ball pause before the restart */
+#define RESTART_AI_DELAY 1.1f    /* an AI taker plays it after this */
+#define RESTART_WAIT     10.0f   /* a human taker too, if they dawdle */
+#define THROW_SPEED_MAX  13.0f   /* m/s: throws are slow ... */
+#define THROW_LOFT       3.8f    /* ... and lofted */
+#define THROW_HEIGHT     1.7f    /* m: held up over the head, thrown from there */
+#define THROW_KEEP_AWAY  2.0f    /* rivals' distance at a throw-in */
 
 /* ------------------------------------------------------------------ RNG */
 
@@ -98,7 +110,7 @@ int match_in_own_box(const match *m, int team, vector p) {
            fabsf(p.x) <= m->p.half_len + m->p.margin;
 }
 
-/* Horizontal distance from a carrier's centre to the orbiting ball, chosen
+/* Horizontal distance from a carrier's centre to the carried ball, chosen
  * so the ball (on the ground) clears the sphere by ORBIT_GAP: it tucks in
  * under the sphere's belly rather than circling at its equator. */
 static float orbit_radius(const player *p) {
@@ -156,8 +168,22 @@ static vector kickoff_spot(const match *m, const player *p) {
 
 /* ------------------------------------------------------------- Physics */
 
-static physics_world *create_world(const pitch *p) {
+/* Deflections count as touches (who put it out; keeper parries). */
+static void on_contact(void *user, physics_world *w, const physics_contact *c) {
+    (void)w;
+    match *m = user;
+    if (c->kind != PHYSICS_CONTACT_BODY) return;
+    int other = c->body == m->ball.body ? c->other : c->other == m->ball.body ? c->body : -1;
+    if (other < 0) return;
+    for (int i = 0; i < 2 * m->n_per_team; i++)
+        if (m->pl[i].body == other && !m->pl[i].absent) { m->ball.last_touch = i; return; }
+}
+
+static physics_world *create_world(match *m) {
+    const pitch *p = &m->p;
     physics_config c = physics_default_config();
+    c.on_contact   = on_contact;
+    c.contact_user = m;
     c.max_bodies       = 2 * TEAM_MAX + 1;
     c.gravity          = 0.0f;
     c.merge_on_contact = 0;
@@ -229,7 +255,7 @@ match *match_create(const match_config *cfg) {
     /* Practice keeps a normal-sized pitch even for a handful of players. */
     pitch_for_size(&m->p, cfg->practice && n < TEAM_DEFAULT ? TEAM_DEFAULT : n);
 
-    m->world = create_world(&m->p);
+    m->world = create_world(m);
     if (!m->world) { free(m); return NULL; }
 
     m->team[0].country = cfg->home;
@@ -313,6 +339,8 @@ static void setup_kickoff(match *m) {
     give_ball(m, match_pid(m, kt, best));
     b->orbit_angle = d > 0 ? 0.0f : (float)M_PI;   /* in front, toward the rival half */
     b->protect = PROTECT_TIME + KICKOFF_TIME;
+    m->restart = RESTART_NONE;
+    m->restart_taker = -1;
     if (m->team[kt].human) m->team[kt].active = best;
     m->phase = PHASE_KICKOFF;
     m->phase_time = 0.0f;
@@ -341,14 +369,11 @@ static void give_ball(match *m, int pid) {
         if (m->pl[b->carrier].team == p->team) m->stats.friendly_steals++;
     }
     if (b->state == BALL_FREE) physics_world_set_enabled(m->world, b->body, 0);
+    /* Trapped where it touched; it then swings round to the carrier's
+     * front (update_held). */
     vector rel = vector_sub(b->pos, p->pos);
     b->orbit_angle = atan2f(rel.z, rel.x);
-    /* Keep the ball's sense of rotation: its angular momentum about the
-     * new carrier decides which way it starts orbiting. */
-    vector rv = vector_sub(b->vel, p->vel);
-    float lz = rel.z * rv.x - rel.x * rv.z;
-    b->orbit_dir = fabsf(lz) > 0.05f ? (lz < 0.0f ? 1.0f : -1.0f)
-                                     : (match_rand(m) < 0.5f ? 1.0f : -1.0f);
+    b->touch = 0.0f;
     b->state = BALL_HELD;
     b->carrier = pid;
     b->last_touch = pid;
@@ -379,9 +404,21 @@ static vector orbit_pos(const player *p, float angle) {
     return (vector){p->pos.x + r * cosf(angle), BALL_RADIUS, p->pos.z + r * sinf(angle)};
 }
 
+/* Where a dribbled ball sits: at the carrier's feet, pushed a little
+ * ahead after each touch while running. */
+static vector dribble_pos(const player *p, const ball_t *b) {
+    float speed = flat_len(p->vel);
+    float push = DRIBBLE_PUSH * fminf(speed / PLAYER_SPEED, 1.0f) * (0.5f - 0.5f * cosf(b->touch));
+    float r = orbit_radius(p) + push;
+    return (vector){p->pos.x + r * cosf(b->orbit_angle), BALL_RADIUS,
+                    p->pos.z + r * sinf(b->orbit_angle)};
+}
+
 int match_kick(match *m, int pid, vector dir, float speed, float loft) {
     ball_t *b = &m->ball;
-    if (b->state != BALL_HELD || b->carrier != pid || m->phase == PHASE_FULLTIME) return 0;
+    if (b->state != BALL_HELD || b->carrier != pid) return 0;
+    if (m->phase != PHASE_PLAY && m->phase != PHASE_KICKOFF && m->phase != PHASE_RESTART) return 0;
+    if (m->phase == PHASE_RESTART && pid != m->restart_taker) return 0;
     dir = flat(dir);
     float l = flat_len(dir);
     if (l < 1e-4f) return 0;
@@ -390,10 +427,23 @@ int match_kick(match *m, int pid, vector dir, float speed, float loft) {
     /* The carrier's own run carries into the ball a little. */
     float run = vector_dot(p->vel, dir);
     if (run < 0.0f) run = 0.0f;
-    b->kick_vel = (vector){dir.x * (speed + 0.4f * run), loft, dir.z * (speed + 0.4f * run)};
+    speed += 0.4f * run;
+    if (m->phase == PHASE_RESTART && m->restart == RESTART_THROW_IN) {
+        speed = fminf(speed, THROW_SPEED_MAX);
+        loft = fmaxf(loft, THROW_LOFT);
+    }
+    b->kick_vel = (vector){dir.x * speed, loft, dir.z * speed};
     b->kick_angle = atan2f(dir.z, dir.x);
-    b->state = BALL_WINDUP;
     m->pass_to = -1;
+    if (m->phase == PHASE_RESTART) {
+        /* A dead ball is struck from its spot, no swing round the taker
+         * (a throw-in taker stands outside: the swing would carry it out). */
+        b->pos = m->restart_spot;
+        if (m->restart == RESTART_THROW_IN) b->pos.y = THROW_HEIGHT;
+        release_ball(m);
+        return 1;
+    }
+    b->state = BALL_WINDUP;
     return 1;
 }
 
@@ -489,7 +539,11 @@ static void move_players(match *m, float dt, int frozen) {
         if (p->absent) continue;
         if (p->no_capture > 0.0f) p->no_capture -= dt;
         if (p->slide_cooldown > 0.0f) p->slide_cooldown -= dt;
-        if (frozen) { p->vel = (vector){0, 0, 0}; continue; }
+        /* The restart taker stays on the spot until the ball is played. */
+        if (frozen || (m->phase == PHASE_RESTART && i == m->restart_taker)) {
+            p->vel = (vector){0, 0, 0};
+            continue;
+        }
         if (p->slide > 0.0f) {
             /* Committed: no steering, speed bleeding off toward the end. */
             p->slide -= dt;
@@ -570,7 +624,7 @@ static void spin_ball(ball_t *b, float dt) {
 
 static int carrier_protected(const match *m) {
     const ball_t *b = &m->ball;
-    if (b->protect > 0.0f) return 1;
+    if (b->protect > 0.0f || m->phase == PHASE_RESTART) return 1;
     const player *c = &m->pl[b->carrier];
     return c->role == ROLE_GK && match_in_own_box(m, c->team, c->pos);
 }
@@ -595,13 +649,27 @@ static void update_held(match *m, float dt) {
             return;
         }
         b->orbit_angle += d > 0.0f ? step : -step;
+        b->pos = orbit_pos(c, b->orbit_angle);
     } else {
-        b->orbit_angle += b->orbit_dir * 2.0f * (float)M_PI * ORBIT_REVS * dt;
+        /* Dribbling: the ball follows the carrier's heading round its
+         * body, the short way, and is nudged ahead every stride. */
+        float d = c->facing - b->orbit_angle;
+        while (d >  (float)M_PI) d -= 2.0f * (float)M_PI;
+        while (d < -(float)M_PI) d += 2.0f * (float)M_PI;
+        float step = DRIBBLE_TURN * dt;
+        b->orbit_angle += clampf(d, -step, step);
+        b->touch += 2.0f * (float)M_PI * flat_len(c->vel) * dt / DRIBBLE_STRIDE;
+        if (b->touch > 2.0f * (float)M_PI) b->touch -= 2.0f * (float)M_PI;
+        b->pos = dribble_pos(c, b);
+        /* A throw-in is held up over the line. */
+        if (m->phase == PHASE_RESTART && m->restart == RESTART_THROW_IN) {
+            b->pos = m->restart_spot;
+            b->pos.y = THROW_HEIGHT;
+        }
     }
-    b->pos = orbit_pos(c, b->orbit_angle);
     b->vel = vector_scale(vector_sub(b->pos, prev), 1.0f / dt);
 
-    /* Anyone else touching the orbiting ball takes it: rivals and, yes,
+    /* Anyone else touching the carried ball takes it: rivals and, yes,
      * team-mates too. */
     if (carrier_protected(m)) return;
     int best = -1;
@@ -817,11 +885,149 @@ static void apply_human(match *m, int team, const match_input *in, float dt) {
     }
 }
 
+/* ------------------------------------------------------------ Restarts */
+
+static float signf(float v) { return v < 0.0f ? -1.0f : 1.0f; }
+
+/* Wholly over a touchline or goal line (goals are checked first). */
+static int ball_out(const match *m) {
+    const ball_t *b = &m->ball;
+    return fabsf(b->pos.z) > m->p.half_wid + BALL_RADIUS ||
+           fabsf(b->pos.x) > m->p.half_len + BALL_RADIUS;
+}
+
+/* Dead ball: note what restart it gives and pause. */
+static void ball_went_out(match *m) {
+    ball_t *b = &m->ball;
+    const pitch *p = &m->p;
+    int touched = b->last_touch >= 0 ? m->pl[b->last_touch].team : 1;
+    restart_kind kind;
+    int team;
+    vector spot;
+    if (fabsf(b->pos.x) > p->half_len + BALL_RADIUS) {
+        /* Over a goal line: whose goal is it? Team 0 defends -x. */
+        float s = signf(b->pos.x), sz = signf(b->pos.z);
+        int defender = s > 0.0f ? 1 : 0, attacker = 1 - defender;
+        if (m->cfg.practice) {
+            kind = defender == 1 ? RESTART_CORNER : RESTART_GOAL_KICK;
+            team = 0;
+        } else if (touched == defender) {
+            kind = RESTART_CORNER;
+            team = attacker;
+        } else {
+            kind = RESTART_GOAL_KICK;
+            team = defender;
+        }
+        if (kind == RESTART_CORNER)
+            spot = (vector){s * (p->half_len - 0.4f), BALL_RADIUS, sz * (p->half_wid - 0.4f)};
+        else
+            spot = (vector){s * (p->half_len - p->six_depth), BALL_RADIUS, sz * 0.5f * p->six_half_w};
+    } else {
+        kind = RESTART_THROW_IN;
+        team = m->cfg.practice ? 0 : 1 - touched;
+        spot = (vector){clampf(b->pos.x, -p->half_len + 0.6f, p->half_len - 0.6f), BALL_RADIUS,
+                        signf(b->pos.z) * p->half_wid};
+    }
+
+    /* A carried ball goes dead where it is. */
+    if (b->state != BALL_FREE) {
+        b->carrier = -1;
+        b->state = BALL_FREE;
+        physics_world_set_enabled(m->world, b->body, 1);
+        physics_world_set_position(m->world, b->body, b->pos);
+        physics_world_set_velocity(m->world, b->body, b->vel);
+    }
+    m->pass_to = -1;
+    m->charge = 0.0f;
+    m->restart = kind;
+    m->restart_team = team;
+    m->restart_spot = spot;
+    m->restart_taker = -1;
+    if (kind == RESTART_THROW_IN) m->stats.throw_ins++;
+    else if (kind == RESTART_CORNER) m->stats.corners++;
+    else m->stats.goal_kicks++;
+    m->phase = PHASE_OUT;
+    m->phase_time = 0.0f;
+}
+
+/* Put the taker on the spot with the ball, facing into the play. */
+static void setup_restart(match *m) {
+    const pitch *pt = &m->p;
+    int t = m->restart_team;
+    vector spot = m->restart_spot;
+    int taker = -1;
+    if (m->restart == RESTART_GOAL_KICK && !match_player(m, t, 0)->absent) {
+        taker = match_pid(m, t, 0);
+    } else {
+        float best = 1e9f;
+        for (int pass = 0; pass < 2 && taker < 0; pass++)   /* outfield first, then anyone */
+            for (int i = pass ? 0 : 1; i < m->n_per_team; i++) {
+                player *q = match_player(m, t, i);
+                float d = flat_len(vector_sub(q->pos, spot));
+                if (!q->absent && d < best) { best = d; taker = match_pid(m, t, i); }
+            }
+    }
+    vector aim;
+    if (m->restart == RESTART_THROW_IN)
+        aim = (vector){0.6f * team_dir(t), 0, -signf(spot.z)};
+    else if (m->restart == RESTART_CORNER)
+        aim = vector_sub((vector){signf(spot.x) * (pt->half_len - pt->spot_dist), 0, 0}, flat(spot));
+    else
+        aim = (vector){team_dir(t), 0, 0};
+    aim = vector_scale(aim, 1.0f / flat_len(aim));
+
+    player *k = &m->pl[taker];
+    float face = atan2f(aim.z, aim.x);
+    k->pos = vector_sub(spot, vector_scale(aim, orbit_radius(k)));
+    k->pos.y = k->radius;
+    k->vel = (vector){0, 0, 0};
+    k->facing = face;
+    orient_facing(k->rot, face);
+    k->slide = k->slide_recover = 0.0f;
+    k->no_capture = 0.0f;
+    sync_player_bodies(m);
+
+    ball_t *b = &m->ball;
+    b->pos = spot;
+    b->vel = (vector){0, 0, 0};
+    if (b->state != BALL_FREE) { b->carrier = -1; b->state = BALL_FREE; }
+    give_ball(m, taker);
+    m->stats.captures--;          /* placing it isn't winning it */
+    b->protect = 0.0f;
+    m->restart_taker = taker;
+    m->phase = PHASE_RESTART;
+    m->phase_time = 0.0f;
+}
+
+/* Rivals stand back while a restart is pending. */
+static void keep_back(match *m) {
+    int rt = m->restart_team, t = 1 - rt;
+    vector c = m->restart_spot;
+    float keep = m->restart == RESTART_CORNER ? clampf(m->p.circle_r, 5.0f, 9.15f) : THROW_KEEP_AWAY;
+    for (int i = 0; i < m->n_per_team; i++) {
+        player *p = match_player(m, t, i);
+        if (p->absent) continue;
+        if (m->restart == RESTART_GOAL_KICK) {
+            /* Out of the taker's penalty area, through its front edge. */
+            if (match_in_own_box(m, rt, p->pos))
+                p->pos.x = -team_dir(rt) * m->p.half_len + team_dir(rt) * (m->p.box_depth + p->radius);
+            continue;
+        }
+        vector d = flat(vector_sub(p->pos, c));
+        float l = flat_len(d), min = keep + p->radius;
+        if (l >= min) continue;
+        vector n = l > 1e-3f ? vector_scale(d, 1.0f / l)
+                             : vector_scale(flat(c), -1.0f / fmaxf(flat_len(c), 1e-3f));
+        p->pos = vector_add(c, vector_scale(n, min));
+        p->pos.y = p->radius;
+    }
+    sync_player_bodies(m);
+}
+
 /* ---------------------------------------------------------------- Tick */
 
 static int ball_in_goal(const match *m, int *scoring_team) {
     const ball_t *b = &m->ball;
-    if (b->state != BALL_FREE) return 0;
     if (fabsf(b->pos.z) > m->p.goal_half_w || b->pos.y > m->p.goal_h) return 0;
     if (b->pos.x > m->p.half_len + BALL_RADIUS) { *scoring_team = 0; return 1; }
     if (b->pos.x < -(m->p.half_len + BALL_RADIUS)) { *scoring_team = 1; return 1; }
@@ -856,6 +1062,11 @@ void match_tick(match *m, const match_input *in) {
             }
         }
         break;
+    case PHASE_OUT:
+        if (m->phase_time >= OUT_TIME) setup_restart(m);
+        break;
+    case PHASE_RESTART:
+        break;
     case PHASE_PLAY:
         m->clock += dt;
         if (m->cfg.minutes > 0.0f && m->clock >= m->cfg.minutes * 60.0f) {
@@ -868,27 +1079,40 @@ void match_tick(match *m, const match_input *in) {
     }
 
     int playing = m->phase == PHASE_PLAY;
+    /* Everyone moves and thinks while a restart is set up, too. */
+    int live = playing || m->phase == PHASE_RESTART;
     int n = 2 * m->n_per_team;
     for (int i = 0; i < n; i++) {
         player *p = &m->pl[i];
         team_t *tm = &m->team[p->team];
         if (p->absent) continue;
         p->sprint = 0;
-        if (!playing) {
-            /* Celebrations and full time: drift back toward the slots. */
+        if (!live) {
+            /* Dead ball, celebrations, full time: ease off. */
             p->want_dir = (vector){0, 0, 0};
             p->want_speed = 0.0f;
             continue;
         }
         if (tm->human && p->index == tm->active && in) continue;
+        if (m->phase == PHASE_RESTART && i == m->restart_taker) continue;
         ai_think(m, i, dt);
     }
-    if (playing && in) {
+    if (m->phase == PHASE_RESTART) {
+        /* The taker: an AI one after a beat, a human one when they like
+         * (or the AI does it for them after RESTART_WAIT). */
+        int k = m->restart_taker;
+        const team_t *tm = &m->team[m->pl[k].team];
+        int by_human = tm->human && tm->active == m->pl[k].index && in;
+        if (m->phase_time > (by_human ? RESTART_WAIT : RESTART_AI_DELAY))
+            ai_take_restart(m, k);
+    }
+    if (live && in) {
         for (int t = 0; t < 2; t++)
             if (m->team[t].human) apply_human(m, t, in, dt);
     }
 
     move_players(m, dt, m->phase == PHASE_KICKOFF);
+    if (m->phase == PHASE_RESTART) keep_back(m);
     if (playing) resolve_slides(m);
 
     if (b->state == BALL_FREE) {
@@ -905,12 +1129,27 @@ void match_tick(match *m, const match_input *in) {
         physics_world_advance(m->world, dt);
     }
     spin_ball(b, dt);
+    if (m->phase == PHASE_RESTART && b->state == BALL_FREE) {
+        /* Taken: play on. */
+        m->phase = PHASE_PLAY;
+        m->phase_time = 0.0f;
+        m->restart_kicks = m->kicks;
+    }
 
     int scorer;
-    if (m->phase == PHASE_PLAY && ball_in_goal(m, &scorer)) {
+    if (m->phase != PHASE_PLAY) return;
+    if (ball_in_goal(m, &scorer)) {
+        /* Straight in from a throw-in doesn't count: it's just out. */
+        if (m->restart == RESTART_THROW_IN && m->kicks == m->restart_kicks &&
+            b->last_touch == m->restart_taker) {
+            ball_went_out(m);
+            return;
+        }
         m->team[scorer].score++;
         m->last_scorer_team = scorer;
         m->phase = PHASE_GOAL;
         m->phase_time = 0.0f;
+    } else if (ball_out(m)) {
+        ball_went_out(m);
     }
 }
