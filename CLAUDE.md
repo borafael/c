@@ -139,15 +139,21 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   national flags (22 countries; flag_images.c is
 │   │                     #   generated from lipis/flag-icons 1x1 SVGs by
 │   │                     #   tools/gen_flags.sh), the ball a truncated-icosahedron
-│   │                     #   sphere. Touch a slow ball and it orbits you until
-│   │                     #   you pass / shoot; anyone touching the orbiting ball
+│   │                     #   sphere. Touch a slow ball and you dribble it (at
+│   │                     #   your feet, swinging round to where you run) until
+│   │                     #   you pass / shoot; anyone touching the carried ball
 │   │                     #   (rival or team-mate) takes it. SPACE slide tackle
 │   │                     #   knocks it off a carrier / pokes a loose ball (AI
 │   │                     #   slides too). Keeper: bigger, slower, catches
 │   │                     #   shots up to 27 m/s in its own box (harder ones —
 │   │                     #   a red-gauge shot — are parried) and can't
-│   │                     #   be robbed there (5 s hold limit). Walled court
-│   │                     #   (ball never out) sized by --players 3..11; ball in
+│   │                     #   be robbed there (5 s hold limit). Out of play:
+│   │                     #   throw-in (thrown from head height, can't score
+│   │                     #   direct), corner, goal kick, with a dead-ball pause,
+│   │                     #   a frozen taker on the spot and rivals kept back
+│   │                     #   (match.c restarts, ai_take_restart); boards behind
+│   │                     #   the lines still stop the ball. Pitch sized by
+│   │                     #   --players 3..11; ball in
 │   │                     #   libs/physics, players kinematic bodies. Sphere
 │   │                     #   textures are re-baked per frame (texgen.c) because
 │   │                     #   image textures ignore world_to_obj: players roll

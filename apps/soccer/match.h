@@ -5,12 +5,23 @@
 #include <stdint.h>
 
 /* Sphere soccer: every player is a sphere wearing its country's flag, the
- * ball is a much smaller sphere. The court is walled (indoor rules: the
- * ball never goes out), so play only stops for goals.
+ * ball is a much smaller sphere. Boards just behind the lines stop the
+ * ball, but a ball wholly over a line is out of play:
+ *   - over a touchline: throw-in to the side that didn't touch it last;
+ *   - over a goal line (not a goal): corner kick if the defenders touched
+ *     it last, goal kick (by the keeper) if the attackers did.
+ * After a short dead-ball pause the taker is placed at the spot holding
+ * the ball, frozen there until it plays it; rivals are kept back (2 m at
+ * a throw-in, the centre-circle radius at a corner, out of the penalty
+ * area at a goal kick). A throw is lofted and slow, and can't score
+ * straight in. Touches include deflections off a player (keeper parries
+ * give corners). In practice every restart is yours.
  *
- * Possession: a player that touches a slow enough free ball captures it,
- * and the ball then orbits around them until they pass or shoot. Any other
- * sphere — rival or team-mate — that touches the orbiting ball takes it.
+ * Possession: a player that touches a slow enough free ball captures it
+ * and dribbles it: the ball sits at their feet in the direction they face
+ * and swings round with them when they turn (a sharp turn leaves it
+ * exposed for a moment). Any other sphere — rival or team-mate — that
+ * touches the carried ball takes it.
  *
  * The goalkeeper is a bigger, slower sphere that, inside its own penalty
  * area, catches shots of any speed (field players only control slow
@@ -62,7 +73,7 @@ typedef struct {
 
 typedef enum {
     BALL_FREE,                  /* simulated by the physics world */
-    BALL_HELD,                  /* orbiting its carrier */
+    BALL_HELD,                  /* dribbled by its carrier */
     BALL_WINDUP,                /* still held, swinging to the kick angle */
 } ball_state;
 
@@ -71,8 +82,8 @@ typedef struct {
     vector     pos, vel;
     int        carrier;         /* global player id, or -1 */
     int        last_touch;      /* global player id, or -1 */
-    float      orbit_angle;     /* radians around the carrier */
-    float      orbit_dir;       /* +1 / -1 */
+    float      orbit_angle;     /* radians around the carrier (its feet) */
+    float      touch;           /* dribble stride phase, radians */
     float      held_time;       /* seconds with the current carrier */
     int        parried;         /* match.kicks of the last shot a keeper parried */
     float      protect;         /* seconds the carrier cannot be robbed */
@@ -89,8 +100,17 @@ typedef enum {
     PHASE_KICKOFF,              /* frozen in formation, countdown */
     PHASE_PLAY,
     PHASE_GOAL,                 /* celebration, then kickoff */
+    PHASE_OUT,                  /* ball out of play: short pause */
+    PHASE_RESTART,              /* taker on the spot, waiting to play it */
     PHASE_FULLTIME,
 } match_phase;
+
+typedef enum {
+    RESTART_NONE,
+    RESTART_THROW_IN,
+    RESTART_CORNER,
+    RESTART_GOAL_KICK,
+} restart_kind;
 
 typedef struct {
     /* Pitch geometry (all metres). */
@@ -115,6 +135,7 @@ typedef struct {
 /* Counters for headless runs and tuning. */
 typedef struct {
     int passes, shots, steals, friendly_steals, saves, captures, slides, tackles;
+    int throw_ins, corners, goal_kicks;
 } match_stats;
 
 typedef struct match match;
@@ -158,6 +179,12 @@ struct match {
     int          kicks;         /* ball releases so far */
     int          pass_to;       /* pid a pass is on its way to, -1 none */
     float        pass_time;     /* seconds since that pass */
+    /* Dead ball (PHASE_OUT / PHASE_RESTART). */
+    restart_kind restart;       /* the one pending (or last taken) */
+    int          restart_team;
+    int          restart_taker; /* pid, -1 until placed */
+    vector       restart_spot;
+    int          restart_kicks; /* match.kicks when it was taken */
     uint64_t     rng;
     struct physics_world *world;
     /* AI scratch: per-team think timers. */
@@ -203,5 +230,7 @@ void ai_think(match *m, int pid, float dt);
 int  ai_pick_receiver(match *m, int pid, vector prefer, int require_open);
 /* Seconds for player `pid` to reach the free ball's path, and where. */
 float ai_intercept(const match *m, int pid, vector *at);
+/* The restart taker (match.restart_taker, holding the ball) plays it. */
+void ai_take_restart(match *m, int pid);
 
 #endif

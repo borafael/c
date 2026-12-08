@@ -9,7 +9,9 @@
  *   - everyone else holds a formation slot that slides with the ball and
  *     pushes up when the team is in possession;
  *   - team-mates keep clear of their own carrier, since touching the
- *     orbiting ball would steal it (friendly fire is on). */
+ *     carried ball would steal it (friendly fire is on);
+ *   - restarts: short throws to a free mate, corners crossed towards the
+ *     penalty spot, goal kicks played out or launched upfield. */
 
 #include "match.h"
 
@@ -22,6 +24,7 @@
 #define LANE_CLEAR      1.3f
 #define SLIDE_CHANCE    0.7f     /* per second while in range of a carrier */
 #define SLIDE_AIM_ERR   0.45f    /* radians, either side */
+#define PLAYER_SPEED_AI 7.0f     /* m/s, rough closing speed for leads */
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static vector flat(vector v) { return (vector){v.x, 0.0f, v.z}; }
@@ -302,7 +305,7 @@ void ai_think(match *m, int pid, float dt) {
     vector spot = formation_spot(m, p);
 
     if (ours) {
-        /* Support: offer an angle, but stay out of the carrier's orbit. */
+        /* Support: offer an angle, but keep off the carrier's ball. */
         player *c = &m->pl[b->carrier];
         vector away = flat(vector_sub(spot, c->pos));
         float l = flat_len(away);
@@ -312,7 +315,7 @@ void ai_think(match *m, int pid, float dt) {
             spot = vector_add(c->pos, vector_scale(dirv, MATE_CLEARANCE + 2.0f));
         }
         seek(p, spot, 0.9f);
-        /* Never wander into the orbit by accident. */
+        /* Never wander onto it by accident. */
         vector from_c = flat(vector_sub(p->pos, c->pos));
         float fl = flat_len(from_c);
         if (fl < MATE_CLEARANCE && fl > 1e-3f) {
@@ -325,11 +328,33 @@ void ai_think(match *m, int pid, float dt) {
     int c1, c2;
     chasers(m, p->team, &c1, &c2);
     if (pid == c1) {
-        vector at;
+        vector at, ball_at;
         ai_intercept(m, pid, &at);
+        ball_at = at;
         /* Against a carrier, aim at the ball itself, a beat ahead. */
-        if (b->state != BALL_FREE)
-            at = vector_add(b->pos, vector_scale(flat(m->pl[b->carrier].vel), 0.25f));
+        if (b->state != BALL_FREE) {
+            player *c = &m->pl[b->carrier];
+            /* Cut it off: lead the run by roughly our time to get there. */
+            float lead = clampf(flat_dist(p->pos, b->pos) / PLAYER_SPEED_AI, 0.25f, 1.0f);
+            at = vector_add(b->pos, vector_scale(flat(c->vel), lead));
+            ball_at = at;
+            /* The ball is in front of the carrier: from behind, go round
+             * its body (on our side of it) instead of into its back. */
+            vector to_at = flat(vector_sub(at, p->pos)), to_c = flat(vector_sub(c->pos, p->pos));
+            float la = flat_len(to_at);
+            if (la > 1e-3f) {
+                vector u = vector_scale(to_at, 1.0f / la);
+                float along = vector_dot(to_c, u);
+                vector perp = vector_sub(to_c, vector_scale(u, along));
+                float clear = p->radius + c->radius + 0.25f;
+                if (along > 0.0f && along < la && flat_len(perp) < clear) {
+                    float pl = flat_len(perp);
+                    vector side = pl > 1e-3f ? vector_scale(perp, -1.0f / pl)
+                                             : (vector){-u.z, 0, u.x};
+                    at = vector_add(c->pos, vector_scale(side, clear + 0.2f));
+                }
+            }
+        }
         seek(p, at, 1.0f);
         p->want_speed = 1.0f;
         p->sprint = flat_dist(p->pos, at) > 6.0f;
@@ -338,7 +363,7 @@ void ai_think(match *m, int pid, float dt) {
             match_rand(m) < SLIDE_CHANCE * dt)
         {
             /* Not every lunge is well judged. */
-            vector to = vector_sub(at, p->pos);
+            vector to = vector_sub(ball_at, p->pos);
             float a = atan2f(to.z, to.x) + (match_rand(m) * 2.0f - 1.0f) * SLIDE_AIM_ERR;
             match_slide(m, pid, (vector){cosf(a), 0, sinf(a)});
         }
@@ -361,4 +386,59 @@ void ai_think(match *m, int pid, float dt) {
         spot = vector_scale(vector_add(spot, mark), 0.5f);
     }
     seek(p, spot, 0.85f);
+}
+
+/* ------------------------------------------------------------ Restarts */
+
+void ai_take_restart(match *m, int pid) {
+    player *p = &m->pl[pid];
+    const ball_t *b = &m->ball;
+    if (b->state != BALL_HELD || b->carrier != pid) return;
+    float d = team_dir(p->team);
+    vector into = {cosf(p->facing), 0, sinf(p->facing)};
+
+    switch (m->restart) {
+    case RESTART_THROW_IN: {
+        /* Short, to a mate it can reach; down the line if nobody's free. */
+        int to = ai_pick_receiver(m, pid, into, 1);
+        if (to >= 0 && flat_dist(p->pos, m->pl[to].pos) < 18.0f) match_pass_to(m, pid, to);
+        else match_kick(m, pid, (vector){d, 0, into.z * 0.6f}, 11.0f, 0.0f);
+        return;
+    }
+    case RESTART_CORNER: {
+        /* Cross: to a team-mate in the box near the spot if there is one,
+         * else into the danger area, lofted. */
+        vector goal = match_attack_goal(m, p->team);
+        vector spot = {goal.x - d * m->p.spot_dist, 0, 0};
+        int best = -1;
+        float best_d = m->p.box_half_w;
+        for (int i = 1; i < m->n_per_team; i++) {
+            int tid = match_pid(m, p->team, i);
+            if (tid == pid || m->pl[tid].absent) continue;
+            float dd = flat_dist(m->pl[tid].pos, spot);
+            if (dd < best_d) { best_d = dd; best = tid; }
+        }
+        vector tgt = best >= 0 ? m->pl[best].pos
+                               : (vector){spot.x, 0, (match_rand(m) - 0.5f) * m->p.goal_half_w * 2.0f};
+        vector to = flat(vector_sub(tgt, p->pos));
+        float dist = flat_len(to);
+        /* Rolled: v0 = k * dist + a bit; dropped in: flight time ~ dist / v. */
+        float v = clampf(9.0f + 0.45f * dist, 10.0f, 22.0f);
+        float t = dist / v;
+        float loft = clampf(0.5f * 9.81f * t * 0.9f, 3.0f, 9.0f);
+        match_kick(m, pid, to, v, loft);
+        if (best >= 0) {
+            m->pass_to = best;
+            m->pass_time = 0.0f;
+        }
+        return;
+    }
+    case RESTART_GOAL_KICK:
+    default: {
+        int to = ai_pick_receiver(m, pid, (vector){0, 0, 0}, 1);
+        if (to >= 0 && match_rand(m) < 0.6f) match_pass_to(m, pid, to);
+        else match_kick(m, pid, (vector){d, 0, (match_rand(m) - 0.5f) * 0.8f}, 20.0f, 7.0f);
+        return;
+    }
+    }
 }
