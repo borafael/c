@@ -163,7 +163,8 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   with match_slide_predict and only rarely goes in
 │   │                     #   when it would foul (SLIDE_RECKLESS per second):
 │   │                     #   ~6-14% of slides are fouls. With --figures the
-│   │                     #   victim's spheres scatter and lie there through the
+│   │                     #   victim's spheres scatter (bouncing off the grass and
+│   │                     #   each other, rolling until still) and stay through the
 │   │                     #   dead ball and the restart banner, then fly back
 │   │                     #   together wherever it now stands (anim_scatter,
 │   │                     #   figure_add_scattered; AI takes a foul's free kick
