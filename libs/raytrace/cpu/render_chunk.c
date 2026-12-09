@@ -352,6 +352,7 @@ typedef struct {
     scene_color albedo;
     float reflectivity;
     int unlit;
+    int no_shadow;      /* material.no_shadow: doesn't block shadow rays */
     int portal_index;   /* -1 = not a portal; >= 0 indexes scene->portals */
     float distance;     /* closest_t at the primary hit; valid iff hit == 1 */
     uint32_t object_id; /* RT_OBJ_ID(kind, index); 0 on miss */
@@ -516,6 +517,7 @@ static inline void fill_sphere_hit(hit_info *h, const scene *sc,
     h->albedo       = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit        = m->unlit;
+    h->no_shadow    = m->no_shadow;
     h->portal_index = m->portal_index;
     h->entry_center = sph->center;
     h->entry_normal = h->normal;
@@ -555,6 +557,7 @@ static inline void fill_disc_hit(hit_info *h, const scene *sc, int i,
     h->albedo = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit = m->unlit;
+    h->no_shadow = m->no_shadow;
     h->portal_index = m->portal_index;
     h->entry_center = d->center;
     h->entry_normal = authored_n;
@@ -593,6 +596,7 @@ static inline void fill_cylinder_hit(hit_info *h, const scene *sc, int i,
     h->albedo = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit = m->unlit;
+    h->no_shadow = m->no_shadow;
     h->portal_index = m->portal_index;
     h->hit = 1;
     h->distance = t;
@@ -611,6 +615,7 @@ static inline void fill_cone_hit(hit_info *h, const scene *sc, int i,
     h->albedo = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit = m->unlit;
+    h->no_shadow = m->no_shadow;
     h->portal_index = m->portal_index;
     h->hit = 1;
     h->distance = t;
@@ -629,6 +634,7 @@ static inline void fill_torus_hit(hit_info *h, const scene *sc, int i,
     h->albedo = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit = m->unlit;
+    h->no_shadow = m->no_shadow;
     h->portal_index = m->portal_index;
     h->hit = 1;
     h->distance = t;
@@ -651,6 +657,7 @@ static inline void fill_triangle_hit(hit_info *h, const scene *sc, int i,
     h->albedo = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit = m->unlit;
+    h->no_shadow = m->no_shadow;
     h->portal_index = m->portal_index;
     h->hit = 1;
     h->distance = t;
@@ -669,6 +676,7 @@ static inline void fill_box_hit(hit_info *h, const scene *sc, int i,
     h->albedo = material_sample(m, sc->textures, hp, u, v);
     h->reflectivity = m->reflectivity;
     h->unlit = m->unlit;
+    h->no_shadow = m->no_shadow;
     h->portal_index = m->portal_index;
     h->hit = 1;
     h->distance = t;
@@ -975,6 +983,7 @@ static hit_info closest_hit(vector ro, vector rd, const scene *scene,
             h.albedo = material_sample(m, scene->textures, hp, u, v);
             h.reflectivity = m->reflectivity;
             h.unlit = m->unlit;
+            h.no_shadow = m->no_shadow;
             h.portal_index = m->portal_index;
             h.hit = 1;
             h.distance = t;
@@ -1038,6 +1047,7 @@ static hit_info closest_hit(vector ro, vector rd, const scene *scene,
                 h.albedo = (scene_color){200, 200, 200};                  \
                 h.reflectivity = 0.0f;                                    \
                 h.unlit = 0;                                              \
+                h.no_shadow = 0;                                          \
                 h.portal_index = -1;                                      \
             } else {                                                      \
                 const scene_material *_m = &scene->materials[_mat_idx];   \
@@ -1045,6 +1055,7 @@ static hit_info closest_hit(vector ro, vector rd, const scene *scene,
                                             (hpv), (mhv).u, (mhv).v);     \
                 h.reflectivity = _m->reflectivity;                        \
                 h.unlit = _m->unlit;                                      \
+                h.no_shadow = _m->no_shadow;                              \
                 h.portal_index = _m->portal_index;                        \
             }                                                             \
             h.hit = 1;                                                    \
@@ -1212,6 +1223,7 @@ static hit_info closest_hit(vector ro, vector rd, const scene *scene,
             h.albedo.b =  pixel        & 0xFF;
             h.reflectivity = 0.0f;
             h.unlit = 0;
+            h.no_shadow = 0;
             h.portal_index = -1;
             h.hit = 1;
             h.distance = t;
@@ -1246,11 +1258,15 @@ static hit_info closest_hit(vector ro, vector rd, const scene *scene,
                     h.albedo.b = (uint8_t)(((int)cell.b * (int)tex.b) / 255);
                     h.reflectivity = m->reflectivity;
                     h.unlit = m->unlit;
+                    h.no_shadow = m->no_shadow;
+            h.no_shadow = m->no_shadow;
                     h.portal_index = m->portal_index;
                 } else {
                     h.albedo = cell;
                     h.reflectivity = 0.0f;
                     h.unlit = 0;
+                    h.no_shadow = 0;
+            h.no_shadow = 0;
                     h.portal_index = -1;
                 }
                 h.hit = 1;
@@ -1320,16 +1336,137 @@ static void portal_transform(vector exit_point, vector exit_normal,
     *out_dir    = nd;
 }
 
-/* Lambert-ish surface shade under the scene's directional lights, used
- * by both the straight and the curved tracer. Mirrors the shading the
- * per-pixel loop has always done: unlit surfaces are full-bright,
- * otherwise ambient plus each light's n·l contribution, clamped to 1. */
-static inline float surface_shade(const scene *scene, const hit_info *h) {
+static hit_info closest_hit(vector ro, vector rd, const scene *scene,
+                            const rt_scene_bvh *sbvh,
+                            const mat4 *mesh_world_inv,
+                            vector camera_origin);
+
+/* Shadow rays: how far off the surface they start, and how many
+ * non-blocking surfaces (no_shadow materials, portals) one may pass. */
+#define RT_SHADOW_EPSILON  1e-3f
+#define RT_SHADOW_PASSES   4
+
+/* Whether a material blocks shadow rays: everything except no_shadow
+ * materials and portal surfaces (a portal is see-through). */
+static inline int material_casts(const scene *sc, int mat) {
+    if (mat < 0 || mat >= sc->material_count) return 1;
+    const scene_material *m = &sc->materials[mat];
+    return !m->no_shadow && m->portal_index < 0;
+}
+
+static inline int sbvh_material(const scene *sc, uint32_t ref) {
+    int i = RT_SBVH_INDEX(ref);
+    switch (RT_SBVH_KIND(ref)) {
+    case RT_OBJ_KIND_SPHERE:   return sc->spheres[i].material;
+    case RT_OBJ_KIND_DISC:     return sc->discs[i].material;
+    case RT_OBJ_KIND_CYLINDER: return sc->cylinders[i].material;
+    case RT_OBJ_KIND_CONE:     return sc->cones[i].material;
+    case RT_OBJ_KIND_TORUS:    return sc->toruses[i].material;
+    case RT_OBJ_KIND_TRIANGLE: return sc->triangles[i].material;
+    case RT_OBJ_KIND_BOX:      return sc->boxes[i].material;
+    default:                   return -1;
+    }
+}
+
+/* Any shadow-casting BVH primitive along the ray? Unlike sbvh_closest it
+ * stops at the first one and visits children in any order. */
+static int sbvh_any(const rt_scene_bvh *b, const scene *sc, vector ro, vector rd) {
+    if (b->prim_count == 0) return 0;
+    vector inv = {1.0f / rd.x, 1.0f / rd.y, 1.0f / rd.z};
+    int stack[128], sp = 0;
+    float te;
+    if (!rt_bvh_ray_aabb(ro, inv, b->nodes[0].aabb_min, b->nodes[0].aabb_max, &te))
+        return 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+        const rt_bvh_node *n = &b->nodes[stack[--sp]];
+        if (n->tri_count > 0) {
+            for (int k = n->tri_start; k < n->tri_start + n->tri_count; k++) {
+                uint32_t ref = b->prims[k];
+                if (sbvh_intersect(sc, ref, ro, rd) > 0.0f &&
+                    material_casts(sc, sbvh_material(sc, ref)))
+                    return 1;
+            }
+            continue;
+        }
+        int node = (int)(n - b->nodes);
+        int li = node + 1, ri = node + n->second_child_offset;
+        if (rt_bvh_ray_aabb(ro, inv, b->nodes[li].aabb_min, b->nodes[li].aabb_max, &te))
+            stack[sp++] = li;
+        if (rt_bvh_ray_aabb(ro, inv, b->nodes[ri].aabb_min, b->nodes[ri].aabb_max, &te))
+            stack[sp++] = ri;
+    }
+    return 0;
+}
+
+/* Does anything sit between `p` (on a surface with normal `n`, facing the
+ * viewer) and a directional light towards `dir`? Straight rays only: no
+ * lensing, and portals don't carry light through (they just don't block;
+ * a portal-straddling sphere blocks as its whole self). */
+static int light_blocked(vector p, vector n, vector dir, const scene *scene,
+                         const rt_scene_bvh *sbvh, const mat4 *mesh_world_inv,
+                         vector camera_origin) {
+    vector ro = vector_add(p, vector_scale(n, RT_SHADOW_EPSILON));
+
+    /* Analytic primitives: an any-hit test, no shading work. */
+    if (sbvh && sbvh_any(sbvh, scene, ro, dir)) return 1;
+    for (int i = 0; i < scene->sphere_count; i++) {
+        const scene_sphere *sph = &scene->spheres[i];
+        if (sbvh && !rt_sbvh_sphere_is_linear(sph)) continue;   /* in the BVH */
+        if (rt_intersect_sphere(ro, dir, sph) > 0.0f && material_casts(scene, sph->material))
+            return 1;
+    }
+    for (int i = 0; i < scene->plane_count; i++)
+        if (rt_intersect_plane(ro, dir, &scene->planes[i]) > 0.0f &&
+            material_casts(scene, scene->planes[i].material))
+            return 1;
+    if (!sbvh) {
+        #define RT_SHADOW_LINEAR(arr, count, fn)                                   \
+            for (int i = 0; i < scene->count; i++)                                 \
+                if (fn(ro, dir, &scene->arr[i]) > 0.0f &&                          \
+                    material_casts(scene, scene->arr[i].material))                 \
+                    return 1;
+        RT_SHADOW_LINEAR(discs,     disc_count,     rt_intersect_disc)
+        RT_SHADOW_LINEAR(cylinders, cylinder_count, rt_intersect_cylinder)
+        RT_SHADOW_LINEAR(cones,     cone_count,     rt_intersect_cone)
+        RT_SHADOW_LINEAR(toruses,   torus_count,    rt_intersect_torus)
+        RT_SHADOW_LINEAR(triangles, triangle_count, rt_intersect_triangle)
+        RT_SHADOW_LINEAR(boxes,     box_count,      rt_intersect_box)
+        #undef RT_SHADOW_LINEAR
+    }
+    if (scene->mesh_count == 0 && scene->heightfield_count == 0 && scene->sprite_count == 0)
+        return 0;
+
+    /* Meshes, heightfields, sprites: the full tracer, stepping past
+     * surfaces that don't block (none of the above do by now). */
+    for (int k = 0; k <= RT_SHADOW_PASSES; k++) {
+        hit_info b = closest_hit(ro, dir, scene, sbvh, mesh_world_inv, camera_origin);
+        if (!b.hit) return 0;
+        if (!b.no_shadow && b.portal_index < 0) return 1;
+        ro = vector_add(b.point, vector_scale(dir, RT_SHADOW_EPSILON));
+    }
+    return 0;
+}
+
+/* Lambert-ish surface shade under the scene's directional lights: unlit
+ * surfaces are full-bright, otherwise ambient plus each light's n·l
+ * contribution, clamped to 1. A light with casts_shadows adds nothing
+ * where something blocks the way to it. */
+static inline float surface_shade(const scene *scene, const hit_info *h,
+                                  const rt_scene_bvh *sbvh,
+                                  const mat4 *mesh_world_inv,
+                                  vector camera_origin) {
     if (h->unlit) return 1.0f;
     float shade = scene->ambient;
     for (int i = 0; i < scene->light_count; i++) {
-        float d = vector_dot(h->normal, scene->lights[i].direction);
-        if (d > 0.0f) shade += d * scene->lights[i].intensity;
+        const scene_light *l = &scene->lights[i];
+        float d = vector_dot(h->normal, l->direction);
+        if (d <= 0.0f) continue;
+        if (l->casts_shadows &&
+            light_blocked(h->point, h->normal, l->direction, scene, sbvh,
+                          mesh_world_inv, camera_origin))
+            continue;
+        shade += d * l->intensity;
     }
     return shade > 1.0f ? 1.0f : shade;
 }
@@ -1564,7 +1701,7 @@ static void trace_primary(vector ro, vector rd,
             break;
         }
 
-        float shade = surface_shade(scene, &h);
+        float shade = surface_shade(scene, &h, sbvh, mesh_world_inv, camera_origin);
 
         float dw = 1.0f - h.reflectivity;
         result_r += thr_r * dw * (float)h.albedo.r * shade;

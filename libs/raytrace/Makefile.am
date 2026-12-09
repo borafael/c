@@ -52,6 +52,12 @@ tests_check_scene_bvh_LDADD   = libraytrace.la \
                                 $(top_builddir)/libs/thread/libthread.la \
                                 $(CHECK_LIBS) $(GL_LIBS) -lm -lpthread
 TESTS += tests/check_scene_bvh
+
+check_PROGRAMS += tests/check_shadows
+tests_check_shadows_SOURCES = tests/check_shadows.c
+tests_check_shadows_CFLAGS  = $(tests_check_scene_bvh_CFLAGS)
+tests_check_shadows_LDADD   = $(tests_check_scene_bvh_LDADD)
+TESTS += tests/check_shadows
 endif
 endif
 
