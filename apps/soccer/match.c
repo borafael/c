@@ -29,18 +29,29 @@
 #define ORBIT_GAP        0.08f
 
 #define CAPTURE_MARGIN   0.18f
-#define KEEPER_HANDS     0.55f   /* extra reach inside the own box (dives) */
+#define KEEPER_HANDS     0.35f   /* extra reach inside the own box (dives) */
 #define KEEPER_CATCH     27.0f   /* faster shots are parried, not held */
-#define CONTROL_SPEED    7.5f    /* field players can't trap faster balls */
-#define PASS_ARRIVE      7.0f    /* m/s a pass still has at its target: firm
-                                  * enough that a rival only blocks it */
+#define PARRY_BOUNCE     0.35f   /* a parry sends it back out at this share... */
+#define PARRY_DAMP       0.6f    /* ... and takes the pace off it */
+#define CONTROL_SPEED    12.0f   /* m/s, relative: faster balls bounce off
+                                  * (anyone: team-mate, rival, keeper's feet) */
+#define PASS_ARRIVE      6.5f    /* m/s a pass still has at its target */
+#define CHIP_ROLL        0.25f   /* of a chipped pass's length run along the grass */
+#define CHIP_MIN_LOFT    5.5f    /* m/s up: clears a player's head */
 #define PASS_AUTO_TIME   2.5f    /* receiver runs onto a pass by itself */
-#define PASS_CONTROL     15.0f   /* ... unless a team-mate played it (lofted
-                                  * passes drop in fast) */
 #define PROTECT_TIME     0.45f   /* fresh carrier can't be robbed */
 #define KICK_NO_CAPTURE  0.30f
 #define ROBBED_NO_CAPTURE 0.55f
 #define KEEPER_HOLD_MAX  5.0f
+
+/* Keeper dives: the same size as everyone, so to cover the goal a keeper
+ * leaps on a ballistic arc at a shot's path, hands out (KEEPER_HANDS). */
+#define KEEPER_REACT     0.30f   /* s after a kick before a keeper can move */
+#define DIVE_LEAD        0.65f   /* dive once the ball is this close in time */
+#define DIVE_SPEED       5.0f    /* m/s, most sideways a keeper can launch */
+#define JUMP_SPEED       4.6f    /* m/s, most upward (centre rises ~1.4 m) */
+#define DIVE_MIN_UP      1.8f    /* even a low dive leaves the ground */
+#define DIVE_RECOVER     0.6f    /* s on the grass after landing */
 
 #define SLIDE_TIME       0.38f
 #define SLIDE_SPEED      11.5f
@@ -269,7 +280,7 @@ match *match_create(const match_config *cfg) {
             player *p = match_player(m, t, i);
             p->team   = t;
             p->index  = i;
-            p->radius = i == 0 ? KEEPER_RADIUS : PLAYER_RADIUS;
+            p->radius = PLAYER_RADIUS;
             physics_body_desc d = {
                 .type = PHYSICS_KINEMATIC, .position = {0, p->radius, 0},
                 .mass = i == 0 ? 90.0f : 75.0f, .radius = p->radius, .restitution = 0.45f,
@@ -322,6 +333,8 @@ static void setup_kickoff(match *m) {
             p->want_dir = (vector){0, 0, 0};
             p->want_speed = 0.0f;
             p->slide = p->slide_recover = p->slide_cooldown = 0.0f;
+            p->airborne = 0;
+            p->dive_recover = 0.0f;
             orient_facing(p->rot, p->facing);   /* flags face the rival half */
         }
     }
@@ -436,6 +449,7 @@ static void release_ball(match *m) {
     b->state = BALL_FREE;
     b->vel = b->kick_vel;
     m->kicks++;
+    m->kick_age = 0.0f;
     note_offsides(m, b->last_touch);
     physics_world_set_enabled(m->world, b->body, 1);
     physics_world_set_position(m->world, b->body, b->pos);
@@ -505,10 +519,25 @@ int match_pass_at(match *m, int from, int to, vector target, int chip) {
     player *a = &m->pl[from], *r = &m->pl[to];
     vector d = vector_sub(target, a->pos);
     float dist = flat_len(d);
-    float v0 = clampf(PASS_ARRIVE + ROLL_FRICTION * dist, 8.0f, 24.0f);
-    /* Long balls are chipped over the defence (and short ones when asked). */
-    float loft = dist > 20.0f ? 0.18f * dist : chip ? fmaxf(0.25f * dist, 3.0f) : 0.0f;
-    if (loft > 0.0f) v0 *= 0.8f;
+    float v0, loft = 0.0f;
+    if (dist > 20.0f || chip) {
+        /* Long balls are chipped over the defence (short ones when asked):
+         * in the air for most of the way, landing short of the target to
+         * roll the rest and arrive there at PASS_ARRIVE like a ground pass
+         * (in the air nothing slows it, so aiming it all the way there
+         * would drop it in far too fast to control). */
+        float roll = CHIP_ROLL * dist, air = dist - roll;
+        float hv = PASS_ARRIVE + ROLL_FRICTION * roll;
+        float t = air / hv;
+        loft = fmaxf(0.5f * GRAVITY * t, CHIP_MIN_LOFT);   /* over a body */
+        t = 2.0f * loft / GRAVITY;
+        v0 = fminf(air / t, 24.0f);
+    } else {
+        v0 = clampf(PASS_ARRIVE + ROLL_FRICTION * dist, 7.0f, 24.0f);
+    }
+    /* match_kick adds some of the passer's run; take it back out. */
+    float run = vector_dot(flat(a->vel), vector_scale(flat(d), 1.0f / fmaxf(dist, 1e-3f)));
+    if (run > 0.0f) v0 = fmaxf(v0 - 0.4f * run, 3.0f);
     if (!match_kick(m, from, d, v0, loft)) return 0;
     m->stats.passes++;
     /* The human follows the ball to the receiver, who runs onto it on
@@ -516,6 +545,7 @@ int match_pass_at(match *m, int from, int to, vector target, int chip) {
      * the stick still held from aiming the pass would run them off. */
     m->pass_to = to;
     m->pass_time = 0.0f;
+    m->pass_target = target;
     team_t *tm = &m->team[a->team];
     if (tm->human) tm->active = r->index;
     return 1;
@@ -592,6 +622,23 @@ static void move_players(match *m, float dt, int frozen) {
             p->vel = (vector){0, 0, 0};
             continue;
         }
+        if (p->airborne) {
+            /* Diving: no steering until back on the ground. */
+            p->vel.y -= GRAVITY * dt;
+            p->pos = vector_add(p->pos, vector_scale(p->vel, dt));
+            if (p->pos.y <= p->radius) {
+                p->pos.y = p->radius;
+                p->vel = (vector){0, 0, 0};
+                p->airborne = 0;
+                p->dive_recover = DIVE_RECOVER;
+            }
+            continue;
+        }
+        if (p->dive_recover > 0.0f) {
+            p->dive_recover -= dt;
+            p->vel = (vector){0, 0, 0};
+            continue;
+        }
         if (p->slide > 0.0f) {
             /* Committed: no steering, speed bleeding off toward the end. */
             p->slide -= dt;
@@ -644,7 +691,7 @@ static void move_players(match *m, float dt, int frozen) {
         p->pos.x = clampf(p->pos.x, -lx, lx);
         p->pos.z = clampf(p->pos.z, -lz, lz);
         physics_world_push_out_boxes(m->world, &p->pos, p->radius);
-        p->pos.y = p->radius;
+        if (!p->airborne) p->pos.y = p->radius;
         orient_spin(p->rot, roll_spin(p->vel, p->radius), dt);
 
         /* Face where we're going; idle players turn to watch the ball. */
@@ -715,6 +762,7 @@ static void update_held(match *m, float dt) {
             b->pos.y = THROW_HEIGHT;
         }
     }
+    if (c->airborne) b->pos.y = c->pos.y;           /* caught mid-dive */
     b->vel = vector_scale(vector_sub(b->pos, prev), 1.0f / dt);
 
     /* Anyone else touching the carried ball takes it: rivals and, yes,
@@ -755,14 +803,28 @@ static void update_free(match *m, float dt) {
         float reach = p->radius + BALL_RADIUS + CAPTURE_MARGIN + (hands ? KEEPER_HANDS : 0.0f);
         float d = vector_magnitude(vector_sub(b->pos, p->pos));
         if (d > reach) continue;
+        /* One rule for every player, whoever played it: control it if it
+         * meets you slowly enough (its speed relative to yours), else it
+         * comes off you. Only a keeper's hands, in the box, do better. */
         float rel = vector_magnitude(vector_sub(b->vel, p->vel));
-        int from_mate = b->last_touch >= 0 && b->last_touch != i &&
-                        m->pl[b->last_touch].team == p->team;
-        if (!hands && rel > (from_mate ? PASS_CONTROL : CONTROL_SPEED)) continue;   /* bounces off */
-        if (hands && rel > KEEPER_CATCH) {               /* parried: bounces off */
-            if (b->last_touch >= 0 && m->pl[b->last_touch].team != p->team && b->parried != m->kicks) {
-                m->stats.saves++;
-                b->parried = m->kicks;
+        if (!hands && rel > CONTROL_SPEED) continue;   /* bounces off */
+        if (hands && rel > KEEPER_CATCH) {
+            /* Parried: the hands knock it away (off the body it would
+             * bounce anyway; the hands reach well beyond it). */
+            vector n = vector_sub(b->pos, p->pos);
+            float nl = vector_magnitude(n);
+            n = nl > 1e-4f ? vector_scale(n, 1.0f / nl) : (vector){-team_dir(p->team), 0, 0};
+            vector rv = vector_sub(b->vel, p->vel);
+            float vn = vector_dot(rv, n);
+            if (vn < 0.0f) {
+                if (b->last_touch >= 0 && m->pl[b->last_touch].team != p->team && b->parried != m->kicks) {
+                    m->stats.saves++;
+                    b->parried = m->kicks;
+                }
+                b->vel = vector_sub(b->vel, vector_scale(n, (1.0f + PARRY_BOUNCE) * vn));
+                b->vel = vector_scale(b->vel, PARRY_DAMP);
+                b->last_touch = i;
+                physics_world_set_velocity(m->world, b->body, b->vel);
             }
             continue;
         }
@@ -888,15 +950,24 @@ static void apply_human(match *m, int team, const match_input *in, float dt) {
     player *p = &m->pl[pid];
     vector mv = flat(in->move);
     float ml = flat_len(mv);
+    vector chase_ball = {0, 0, 0};
+    int chasing = 0;
     if (m->pass_to == pid && m->pass_time < PASS_AUTO_TIME) {
         /* A pass is on its way to you: run onto it automatically. */
-        vector at;
-        ai_intercept(m, pid, &at);
-        vector d = flat(vector_sub(at, p->pos));
+        vector d = flat(vector_sub(ai_receive(m, pid), p->pos));
         float dl = flat_len(d);
         p->want_dir = dl > 0.05f ? vector_scale(d, 1.0f / dl) : (vector){0, 0, 0};
-        p->want_speed = clampf(dl / 1.5f, 0.0f, 1.0f);
-        p->sprint = 0;
+        p->want_speed = clampf(dl / 2.5f, 0.0f, 1.0f);
+        p->sprint = dl > 4.0f;
+    } else if (in->sprint && b->carrier != pid && carrier_team != team) {
+        /* SHIFT without the ball (loose, or a rival's): sprint after it,
+         * on the same line the AI's chaser takes. */
+        vector d = flat(vector_sub(ai_chase(m, pid, &chase_ball), p->pos));
+        float dl = flat_len(d);
+        p->want_dir = dl > 0.05f ? vector_scale(d, 1.0f / dl) : (vector){0, 0, 0};
+        p->want_speed = 1.0f;
+        p->sprint = 1;
+        chasing = 1;
     } else {
         p->want_dir = ml > 1e-3f ? vector_scale(mv, 1.0f / ml) : (vector){0, 0, 0};
         p->want_speed = ml > 1.0f ? 1.0f : ml;
@@ -926,7 +997,12 @@ static void apply_human(match *m, int team, const match_input *in, float dt) {
         }
     } else {
         m->charge = 0.0f;
-        if (in->slide) match_slide(m, pid, ml > 0.2f ? p->want_dir : (vector){0, 0, 0});
+        if (in->slide) {
+            /* While chasing, a slide goes for the ball unless steered. */
+            vector sd = ml > 0.2f ? vector_scale(mv, 1.0f / ml)
+                      : chasing ? flat(vector_sub(chase_ball, p->pos)) : (vector){0, 0, 0};
+            match_slide(m, pid, sd);
+        }
         /* Asking for it: the team-mate on the ball passes to you. */
         if (in->pass && carrier_team == team && b->carrier != pid && b->state == BALL_HELD)
             match_pass_to(m, b->carrier, pid);
@@ -1118,11 +1194,46 @@ static int ball_in_goal(const match *m, int *scoring_team) {
     return 0;
 }
 
+/* A keeper's reflex (AI or human-controlled alike): once a ball heading
+ * into the goal is about to arrive out of reach, launch at where it will
+ * cross the keeper's line, taking off hard enough to get the hands there
+ * in time if that's within DIVE_SPEED / JUMP_SPEED, else as far as it can. */
+static void keeper_reflex(match *m, int team) {
+    player *k = match_player(m, team, 0);
+    const ball_t *b = &m->ball;
+    if (k->absent || k->airborne || k->dive_recover > 0.0f || k->slide > 0.0f) return;
+    if (b->state != BALL_FREE || m->kick_age < KEEPER_REACT) return;
+    float d = team_dir(team), gx = -d * m->p.half_len;
+    if (b->vel.x * d > -5.0f || !match_in_own_box(m, team, k->pos)) return;   /* not coming at us */
+    float t = (k->pos.x - b->pos.x) / b->vel.x;
+    if (t <= 0.0f || t > DIVE_LEAD) return;
+    /* Only for balls on target (or near enough to be unsure). */
+    float tg = (gx - b->pos.x) / b->vel.x;
+    float zg = b->pos.z + b->vel.z * tg;
+    float yg = b->pos.y + b->vel.y * tg - 0.5f * GRAVITY * tg * tg;
+    if (fabsf(zg) > m->p.goal_half_w + 0.6f || yg > m->p.goal_h + 0.5f) return;
+    vector q = {k->pos.x, fmaxf(b->pos.y + b->vel.y * t - 0.5f * GRAVITY * t * t, BALL_RADIUS),
+                b->pos.z + b->vel.z * t};
+    float reach = k->radius + BALL_RADIUS + CAPTURE_MARGIN + KEEPER_HANDS;
+    vector off = vector_sub(q, k->pos);
+    float dist = vector_magnitude(off);
+    if (dist < reach - 0.3f) return;                 /* straight at us: just take it */
+    /* Where the centre must be for the hands to meet it. */
+    vector c = vector_sub(q, vector_scale(off, (reach - 0.35f) / dist));
+    float vz = clampf((c.z - k->pos.z) / t, -DIVE_SPEED, DIVE_SPEED);
+    float vy = clampf((c.y - k->pos.y + 0.5f * GRAVITY * t * t) / t, DIVE_MIN_UP, JUMP_SPEED);
+    k->vel = (vector){0.0f, vy, vz};
+    k->airborne = 1;
+    k->facing = atan2f(-b->vel.z, -b->vel.x);       /* face the shot */
+    m->stats.dives++;
+}
+
 void match_tick(match *m, const match_input *in) {
     const float dt = SIM_DT;
     m->time += dt;
     m->phase_time += dt;
     m->pass_time += dt;
+    m->kick_age += dt;
     ball_t *b = &m->ball;
 
     switch (m->phase) {
@@ -1195,6 +1306,10 @@ void match_tick(match *m, const match_input *in) {
             if (m->team[t].human) apply_human(m, t, in, dt);
     }
 
+    if (playing) {
+        keeper_reflex(m, 0);
+        keeper_reflex(m, 1);
+    }
     move_players(m, dt, m->phase == PHASE_KICKOFF);
     if (m->phase == PHASE_RESTART) keep_back(m);
     if (playing) resolve_slides(m);

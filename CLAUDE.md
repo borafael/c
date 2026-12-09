@@ -143,15 +143,23 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   national flags (22 countries; flag_images.c is
 │   │                     #   generated from lipis/flag-icons 1x1 SVGs by
 │   │                     #   tools/gen_flags.sh), the ball a truncated-icosahedron
-│   │                     #   sphere. Touch a slow ball and you dribble it (at
+│   │                     #   sphere. Touch a ball meeting you at up to
+│   │                     #   CONTROL_SPEED (relative; one rule for everyone,
+│   │                     #   whoever played it, faster ones bounce off; passes
+│   │                     #   are weighted to arrive slow at their target, chips
+│   │                     #   land short and roll, receivers settle there
+│   │                     #   (ai_receive)) and you dribble it (at
 │   │                     #   your feet, swinging round to where you run) until
 │   │                     #   you pass / shoot; anyone touching the carried ball
 │   │                     #   (rival or team-mate) takes it. SPACE slide tackle
 │   │                     #   knocks it off a carrier / pokes a loose ball (AI
-│   │                     #   slides too). Keeper: bigger, slower, catches
-│   │                     #   shots up to 27 m/s in its own box (harder ones —
-│   │                     #   a red-gauge shot — are parried) and can't
-│   │                     #   be robbed there (5 s hold limit). Out of play:
+│   │                     #   slides too). Keeper: same size, a bit slower;
+│   │                     #   in its own box has hands (more reach, catches
+│   │                     #   up to 27 m/s, harder ones are parried away) and
+│   │                     #   can't be robbed there (5 s hold limit); dives
+│   │                     #   (keeper_reflex: ballistic leap at a shot's path,
+│   │                     #   after a reaction delay, for AI and human keepers
+│   │                     #   alike), then lies down a moment. Out of play:
 │   │                     #   throw-in (thrown from head height, can't score
 │   │                     #   direct), corner, goal kick, with a dead-ball pause,
 │   │                     #   a frozen taker on the spot and rivals kept back
@@ -163,6 +171,8 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   AI attacks: shape moves past the ball, forwards hold
 │   │                     #   the offside line, through balls into space
 │   │                     #   (ai_pass; also J), receivers sprint onto passes.
+│   │                     #   SHIFT without the ball (rival's or loose) sprints
+│   │                     #   after it by itself on the AI chaser's line (ai_chase).
 │   │                     #   Pitch sized by
 │   │                     #   --players 3..11; ball in
 │   │                     #   libs/physics, players kinematic bodies. Sphere
