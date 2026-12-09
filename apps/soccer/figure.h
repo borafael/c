@@ -1,0 +1,40 @@
+#ifndef SOCCER_FIGURE_H
+#define SOCCER_FIGURE_H
+
+#include "scene.h"
+#include "flags.h"
+
+/* Sphere-skeleton players ("vector man" look): 15 loose spheres per
+ * player, drawn instead of the single flag sphere when figures are on
+ * (--figures / F). Purely visual: physics, AI and ball control still use
+ * the one collision sphere. anim.c decides the pose; this file turns a
+ * pose into spheres. */
+
+/* A pose: joint angles in degrees. Legs and arms swing from hanging
+ * straight down, forward positive; a knee bends the shin back, an elbow
+ * the forearm forward; splay lifts an arm out sideways. lean pitches the
+ * upper body forward. pitch / roll tip the whole body (forward / to its
+ * right) around the hips; lift raises it off the grass (m). Index 0 is
+ * the left limb, 1 the right. */
+typedef struct {
+    float lean;
+    float hip[2], knee[2];
+    float shoulder[2], elbow[2], splay[2];
+    float pitch, roll, lift;
+} figure_pose;
+
+figure_pose figure_pose_lerp(const figure_pose *a, const figure_pose *b, float t);
+
+/* Material ids for one team's kit, added to the scene for this frame.
+ * The chest wears the flag: its material is per player (the flag faces
+ * where the player faces), so it is passed to figure_add separately. */
+typedef struct { int head, shirt, shorts, hands, boots; } figure_kit;
+
+figure_kit figure_kit_add(scene *s, const country *c);
+
+/* The player's spheres, feet on the grass (or `lift` above it) at (x, z),
+ * facing `heading` (yaw, radians; 0 = +x). */
+void figure_add(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
+                float x, float z, float heading);
+
+#endif

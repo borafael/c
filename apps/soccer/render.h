@@ -27,6 +27,7 @@ typedef struct {
     cam_mode  cam;
     int       shadows;                          /* the lights cast shadows (shadow rays) */
     int       night;                            /* no sun: four corner floodlights */
+    int       figures;                          /* players as sphere skeletons (figure.c) */
 } render_ctx;
 
 int  render_init(render_ctx *r, const match *m);

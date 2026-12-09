@@ -1,5 +1,6 @@
 #include "match.h"
 #include "physics.h"
+#include "anim.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -53,7 +54,6 @@
 #define DIVE_MIN_UP      1.8f    /* even a low dive leaves the ground */
 #define DIVE_RECOVER     0.6f    /* s on the grass after landing */
 
-#define SLIDE_TIME       0.38f
 #define SLIDE_SPEED      11.5f
 #define SLIDE_RECOVER    0.55f   /* then moves at SLIDE_SLUGGISH of top speed */
 #define SLIDE_SLUGGISH   0.35f
@@ -335,6 +335,7 @@ static void setup_kickoff(match *m) {
             p->slide = p->slide_recover = p->slide_cooldown = 0.0f;
             p->airborne = 0;
             p->dive_recover = 0.0f;
+            p->action = ACT_NONE;
             orient_facing(p->rot, p->facing);   /* flags face the rival half */
         }
     }
@@ -444,6 +445,8 @@ static void release_ball(match *m) {
     ball_t *b = &m->ball;
     player *p = &m->pl[b->carrier];
     p->no_capture = KICK_NO_CAPTURE;
+    p->action = m->phase == PHASE_RESTART && m->restart == RESTART_THROW_IN ? ACT_THROW : ACT_KICK;
+    p->action_t = 0.0f;
     b->last_touch = b->carrier;
     b->carrier = -1;
     b->state = BALL_FREE;
@@ -616,6 +619,7 @@ static void move_players(match *m, float dt, int frozen) {
         player *p = &m->pl[i];
         if (p->absent) continue;
         if (p->no_capture > 0.0f) p->no_capture -= dt;
+        p->action_t += dt;
         if (p->slide_cooldown > 0.0f) p->slide_cooldown -= dt;
         /* The restart taker stays on the spot until the ball is played. */
         if (frozen || (m->phase == PHASE_RESTART && i == m->restart_taker)) {
@@ -693,6 +697,11 @@ static void move_players(match *m, float dt, int frozen) {
         physics_world_push_out_boxes(m->world, &p->pos, p->radius);
         if (!p->airborne) p->pos.y = p->radius;
         orient_spin(p->rot, roll_spin(p->vel, p->radius), dt);
+        if (!p->airborne && p->slide <= 0.0f) {
+            float v = flat_len(p->vel);
+            p->stride += v * dt * anim_cycles_per_metre(v);
+            if (p->stride > 1000.0f) p->stride -= 1000.0f;   /* only the fraction matters */
+        }
 
         /* Face where we're going; idle players turn to watch the ball. */
         vector look = flat_len(p->vel) > 0.8f ? p->vel : vector_sub(m->ball.pos, p->pos);
@@ -854,6 +863,8 @@ int match_slide(match *m, int pid, vector dir) {
     p->slide_cooldown = SLIDE_TIME + SLIDE_RECOVER + SLIDE_COOLDOWN;
     p->slide_dir = dir;
     p->facing = atan2f(dir.z, dir.x);
+    p->action = ACT_SLIDE;
+    p->action_t = 0.0f;
     m->stats.slides++;
     return 1;
 }
@@ -1225,6 +1236,8 @@ static void keeper_reflex(match *m, int team) {
     k->vel = (vector){0.0f, vy, vz};
     k->airborne = 1;
     k->facing = atan2f(-b->vel.z, -b->vel.x);       /* face the shot */
+    k->action = vz * cosf(k->facing) >= 0.0f ? ACT_DIVE_R : ACT_DIVE_L;
+    k->action_t = 0.0f;
     m->stats.dives++;
 }
 
