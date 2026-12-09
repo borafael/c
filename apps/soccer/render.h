@@ -25,7 +25,8 @@ typedef struct {
     float     cam_heading;                      /* follow cam: smoothed yaw */
     int       cam_follow;                       /* follow cam: who, -1 none */
     cam_mode  cam;
-    int       shadows;                          /* the sun casts shadows (shadow rays) */
+    int       shadows;                          /* the lights cast shadows (shadow rays) */
+    int       night;                            /* no sun: four corner floodlights */
 } render_ctx;
 
 int  render_init(render_ctx *r, const match *m);

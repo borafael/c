@@ -371,6 +371,7 @@ static void play_key(app *a, SDL_Keycode key) {
         break;
     case SDLK_c: ui.camera = (ui.camera + 1) % CAM_COUNT; break;
     case SDLK_g: a->rc.shadows = !a->rc.shadows; break;
+    case SDLK_n: a->rc.night = !a->rc.night; break;
     case SDLK_m:
         /* Practice <-> match: a fresh match with the other setting. */
         ui.practice = !ui.practice;
@@ -549,6 +550,7 @@ int run_app(const app_options *o) {
         return 1;
     }
     a.rc.shadows = o->shadows;
+    a.rc.night = o->night;
     a.goal_frame = -1;
     a.s = scene_create();
     a.camera = scene_camera_create((vector){0, 10, -20}, (vector){0, -0.5f, 1});

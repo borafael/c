@@ -91,6 +91,15 @@ void render_sync(render_ctx *r, const match *m) {
 
 /* -------------------------------------------------------------- Scene */
 
+/* Night: floodlight tower i (0..3, one per corner), top of the lamp bank.
+ * Behind the corner of the stands, high enough to light the pitch from
+ * about 30 degrees up. */
+static vector floodlight_pos(const pitch *p, int i) {
+    float x = p->half_len + p->margin + 12.0f, z = p->half_wid + p->margin + 12.0f;
+    float h = fmaxf(22.0f, 0.6f * sqrtf(x * x + z * z));
+    return (vector){(i & 1) ? x : -x, h, (i & 2) ? z : -z};
+}
+
 static void add_cyl(scene *s, vector a, vector b, float radius, int mat) {
     vector d = vector_sub(b, a);
     float len = vector_magnitude(d);
@@ -165,22 +174,56 @@ static void add_stadium(scene *s, const match *m) {
 
 void render_build(render_ctx *r, scene *s, const match *m) {
     scene_clear(s);
-    scene_set_background(s, (scene_color){118, 168, 226}, -1);
-    scene_set_ambient(s, 0.36f);
-    scene_add_light(s, (scene_light){.direction = vector_normalize(SUN), .intensity = 0.82f,
-                                     .casts_shadows = r->shadows});
-    scene_add_light(s, (scene_light){.direction = vector_normalize((vector){-0.4f, 0.5f, 0.7f}), .intensity = 0.22f});
-
     const pitch *p = &m->p;
     float ex = p->half_len + p->margin, ez = p->half_wid + p->margin;
 
+    if (r->night) {
+        /* Four floodlight towers, one behind each corner of the stands.
+         * The pitch is small next to the towers' distance, so each one is
+         * a directional light from its corner (four soft-edged shadows per
+         * player when shadows are on). */
+        scene_set_background(s, (scene_color){8, 10, 22}, -1);
+        scene_set_ambient(s, 0.10f);
+        for (int i = 0; i < 4; i++) {
+            vector at = floodlight_pos(p, i);
+            scene_add_light(s, (scene_light){.direction = vector_normalize(at), .intensity = 0.34f,
+                                             .casts_shadows = r->shadows});
+        }
+    } else {
+        scene_set_background(s, (scene_color){118, 168, 226}, -1);
+        scene_set_ambient(s, 0.36f);
+        scene_add_light(s, (scene_light){.direction = vector_normalize(SUN), .intensity = 0.82f,
+                                         .casts_shadows = r->shadows});
+        scene_add_light(s, (scene_light){.direction = vector_normalize((vector){-0.4f, 0.5f, 0.7f}), .intensity = 0.22f});
+    }
+
     /* Concourse below everything, then the textured field box. */
-    int m_ground = add_mat(s, (scene_color){84, 86, 92}, 0.0f, 0);
+    int m_ground = r->night ? add_mat(s, (scene_color){26, 28, 34}, 0.0f, 0)
+                            : add_mat(s, (scene_color){84, 86, 92}, 0.0f, 0);
     scene_add_plane(s, (scene_plane){.normal = {0, 1, 0}, .point = {0, -0.05f, 0}, .material = m_ground});
     int m_pitch = add_tex_mat(s, r->pitch_px, r->pitch_size, r->pitch_size, r->pitch_span, 0.0f);
     scene_add_box(s, scene_box_aabb((vector){-ex, -0.5f, -ez}, (vector){ex, 0.0f, ez}, m_pitch));
 
     add_stadium(s, m);
+    if (r->night) {
+        /* The towers themselves: a mast and a glowing lamp bank. Neither
+         * blocks light: the lamps sit right on their own light's path. */
+        scene_material mast = scene_material_default();
+        mast.albedo = (scene_color){90, 94, 102};
+        mast.no_shadow = 1;
+        int m_mast = scene_add_material(s, mast);
+        scene_material lamp = scene_material_default();
+        lamp.albedo = (scene_color){255, 250, 225};
+        lamp.unlit = 1;
+        lamp.no_shadow = 1;
+        int m_lamp = scene_add_material(s, lamp);
+        for (int i = 0; i < 4; i++) {
+            vector top = floodlight_pos(p, i);
+            add_cyl(s, (vector){top.x, 0, top.z}, (vector){top.x, top.y - 1.0f, top.z}, 0.6f, m_mast);
+            scene_add_box(s, scene_box_aabb((vector){top.x - 2.2f, top.y - 1.2f, top.z - 2.2f},
+                                            (vector){top.x + 2.2f, top.y + 1.2f, top.z + 2.2f}, m_lamp));
+        }
+    }
     int m_post = add_mat(s, (scene_color){250, 250, 250}, 0.0f, 0);
     int m_net = add_mat(s, (scene_color){225, 228, 232}, 0.0f, 1);
     add_goal(s, p, 1.0f, m_post, m_net);
@@ -446,7 +489,7 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
 
     if (flags & HUD_HELP) {
         const char *l1 = "WASD MOVE  SHIFT SPRINT  J PASS  K HOLD SHOOT  SPACE SLIDE  L SWITCH";
-        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  G SHADOWS  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
+        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  G SHADOWS  N NIGHT  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
         int s1 = sc > 1 ? sc - 1 : 1;
         hud_blend_rect(t, 0, h - 22 * s1, w, 22 * s1, 0x000000, 0.45f);
         hud_text_center(t, h - 19 * s1, l1, s1, 0xFFFFFFFF);

@@ -131,6 +131,7 @@ static int run_headless(const options *o) {
         }
         rc_ctx.cam = o->app.cam;
         rc_ctx.shadows = o->app.shadows;
+        rc_ctx.night = o->app.night;
         render_camera(&rc_ctx, cam, m, 0.0f);
         rt_viewport vp = {o->shot_w, o->shot_h, FOV};
         int frames = o->bench > 0 ? o->bench : 1;
@@ -189,7 +190,8 @@ static void usage(const char *argv0) {
     printf("  --seed N           Random seed (default: time)\n");
     printf("  --sim SECONDS      Headless AI vs AI; prints goals and stats\n");
     printf("  --shot out.ppm     Headless: render one frame (after --sim seconds, default 6)\n");
-    printf("  --shadows          Sun shadows (shadow rays; G toggles)\n");
+    printf("  --shadows          Shadows (shadow rays; G toggles)\n");
+    printf("  --night            Night match: four corner floodlights, no sun (N toggles)\n");
     printf("  --res WxH          Resolution for --shot / --bench (default 1280x720)\n");
     printf("  --bench N          Headless: time N CPU renders of a mid-match frame\n");
 }
@@ -234,6 +236,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "-G") || !strcmp(a, "--gpu")) o.app.prefer_gpu = 1;
         else if (!strcmp(a, "--fullscreen")) o.app.fullscreen = 1;
         else if (!strcmp(a, "--shadows")) o.app.shadows = 1;
+        else if (!strcmp(a, "--night")) o.app.night = 1;
         else if (!strcmp(a, "--seed") && more) o.app.mc.seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(a, "--sim") && more) o.sim_seconds = (float)atof(argv[++i]);
         else if (!strcmp(a, "--shot") && more) o.shot = argv[++i];

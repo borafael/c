@@ -12,7 +12,8 @@ typedef struct {
     int          prefer_gpu;
     int          fullscreen;
     int          no_menu;      /* skip the title: straight into the match */
-    int          shadows;      /* start with sun shadows on (G toggles) */
+    int          shadows;      /* start with shadows on (G toggles) */
+    int          night;        /* night match: corner floodlights (N toggles) */
 } app_options;
 
 int run_app(const app_options *o);

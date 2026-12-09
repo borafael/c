@@ -187,7 +187,11 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   (live one untouched); never starts across a kickoff /
 │   │                     #   restart teleport.
 │   │                     #   Sun shadows off by default (--shadows / G: shadow
-│   │                     #   rays, ~+55% CPU frame time). Files: main.c
+│   │                     #   rays, ~+55% CPU frame time). --night / N: no sun,
+│   │                     #   dark sky, four corner floodlight towers (directional
+│   │                     #   lights from each corner, floodlight_pos); with
+│   │                     #   shadows that's 4 shadow rays per point (~3.8x the
+│   │                     #   CPU frame time, fine on a GPU). Files: main.c
 │   │                     #   (flags, headless) -> app.c (window, screens, input);
 │   │                     #   match.c (rules, possession, kicks), ai.c, render.c
 │   │                     #   (scene, camera, HUD), ui.c (menu contents: title over
@@ -324,7 +328,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/barrier/barrier                   # Game prototype
 ./apps/racer/racer                       # Anti-grav racer prototype (A/D strafe, W/S boost/brake)
 ./apps/ricochet/ricochet                 # Sphere FPS: title menu (START / HIGH SCORES / OPTIONS / QUIT), ESC or P pauses (WASD + mouse, hold LMB/SPACE to fire, hold RMB/G to charge a grenade and release to throw it (bursts on first contact into N of your spheres; wheel or Q/E sets N), walk over spheres to recollect, R restart, V cycle render resolution, TAB CPU/GPU; GPU by default when available; --cpu, --bot (skips the title), --fullscreen, --no-reflections, --ammo N magazine size (default 40), --start-ammo N rounds in hand at start, rest scattered on the floor, --wave N starting wave, --level FILE, F5 reloads the level file)
-./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, B replay, G shadows, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --no-menu skips it, --list-teams)
+./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, B replay, G shadows, N night, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --night floodlights, --shadows, --no-menu skips it, --list-teams)
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)
 ./apps/kmeans/kmeans                     # K-means in 3D (SPACE pause, N step, R new data, D data mode, J/K clusters, I init, L links; --shot out.ppm headless)
 ./apps/bestiary/bestiary [-c N]          # Eldritch bestiary — N/P or 1..9/0 cycle creatures, arrows orbit, W/S zoom, SPACE auto-orbit, F postfx, L lensing
