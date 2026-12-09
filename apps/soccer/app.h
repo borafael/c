@@ -14,6 +14,7 @@ typedef struct {
     int          no_menu;      /* skip the title: straight into the match */
     int          shadows;      /* start with shadows on (G toggles) */
     int          night;        /* night match: corner floodlights (N toggles) */
+    int          figures;      /* sphere-skeleton players (F toggles) */
 } app_options;
 
 int run_app(const app_options *o);

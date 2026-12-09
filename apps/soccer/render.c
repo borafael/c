@@ -2,6 +2,8 @@
 #include "texgen.h"
 #include "flags.h"
 #include "hud.h"
+#include "figure.h"
+#include "anim.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -233,9 +235,23 @@ void render_build(render_ctx *r, scene *s, const match *m) {
     int m_ball_ring = add_mat(s, (scene_color){235, 40, 40}, 0.0f, 1);
     s->materials[m_ring].no_shadow = s->materials[m_ball_ring].no_shadow = 1;   /* HUD, not things */
 
+    figure_kit kit[2];
+    if (r->figures)
+        for (int t = 0; t < 2; t++) kit[t] = figure_kit_add(s, country_get(m->team[t].country));
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         const player *pl = &m->pl[i];
         if (pl->absent) continue;
+        if (r->figures) {
+            /* Sphere skeleton posed by anim.c; the flag on its chest
+             * faces where the player faces. */
+            float f = pl->facing;
+            vector axes[3] = {{cosf(f), 0, sinf(f)}, {0, 1, 0}, {-sinf(f), 0, cosf(f)}};
+            tex_rotated(r->player_px[i], r->flag_body[pl->team], axes);
+            int chest = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
+            figure_pose pose = anim_pose(m, i);
+            figure_add(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f);
+            continue;
+        }
         tex_rotated(r->player_px[i], r->flag_body[pl->team], pl->rot);
         int mat = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
         scene_add_sphere(s, (scene_sphere){.center = pl->pos, .radius = pl->radius, .material = mat});
@@ -489,7 +505,7 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
 
     if (flags & HUD_HELP) {
         const char *l1 = "WASD MOVE  SHIFT SPRINT  J PASS  K HOLD SHOOT  SPACE SLIDE  L SWITCH";
-        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  G SHADOWS  N NIGHT  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
+        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  F FIGURES  G SHADOWS  N NIGHT  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
         int s1 = sc > 1 ? sc - 1 : 1;
         hud_blend_rect(t, 0, h - 22 * s1, w, 22 * s1, 0x000000, 0.45f);
         hud_text_center(t, h - 19 * s1, l1, s1, 0xFFFFFFFF);

@@ -49,10 +49,16 @@
 #define PLAYER_RADIUS   0.62f
 #define BALL_RADIUS     0.28f
 
+#define SLIDE_TIME      0.38f   /* s of slide-tackle lunge */
+
 #define SIM_HZ          120
 #define SIM_DT          (1.0f / SIM_HZ)
 
 typedef enum { ROLE_GK, ROLE_DEF, ROLE_MID, ROLE_FWD } player_role;
+
+/* One-off moves the sphere figures animate (anim.c). A dive is to the
+ * keeper's left or right (right = the +z side when facing +x). */
+typedef enum { ACT_NONE, ACT_KICK, ACT_THROW, ACT_SLIDE, ACT_DIVE_L, ACT_DIVE_R } player_action;
 
 typedef struct {
     int         team;
@@ -84,6 +90,12 @@ typedef struct {
      * the grass for a moment. */
     int         airborne;
     float       dive_recover;   /* seconds left getting up */
+
+    /* Animation inputs for the sphere figures (anim.c), kept in the match
+     * so replays (copies of it) animate exactly like the live game. */
+    float       stride;         /* run cycles so far (fractional) */
+    player_action action;       /* the last one-off move started */
+    float       action_t;       /* seconds since it started */
 } player;
 
 typedef enum {

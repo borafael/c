@@ -7,7 +7,8 @@ soccer_SOURCES = main.c \
                  render.c render.h \
                  texgen.c texgen.h \
                  flags.c flags.h flag_images.c flag_images.h \
-                 hud.c hud.h
+                 hud.c hud.h \
+                 figure.c figure.h anim.c anim.h
 
 soccer_CPPFLAGS = -I$(top_srcdir)/libs/math \
                   -I$(top_srcdir)/libs/scene \
