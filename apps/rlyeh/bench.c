@@ -18,6 +18,7 @@
 #include "viewport.h"
 #include "scene.h"
 #include "postfx.h"
+#include "sysinfo.h"
 #include "world.h"      /* world_rlyeh, EYE_HEIGHT */
 
 #include <stdio.h>
@@ -25,25 +26,10 @@
 #include <stdint.h>
 #include <math.h>       /* M_PI for the reference FOV */
 #include <time.h>       /* clock_gettime — timing */
-#ifdef _WIN32
-#include <windows.h>    /* GetSystemInfo — host core count */
-#else
-#include <unistd.h>     /* sysconf — host core count */
-#endif
 
 #define BENCH_W   240
 #define BENCH_H   150
 #define BENCH_FOV (M_PI / 2.6f)   /* mirrors the app's default FOV */
-
-static long bench_host_cores(void) {
-#ifdef _WIN32
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    return (long)si.dwNumberOfProcessors;
-#else
-    return sysconf(_SC_NPROCESSORS_ONLN);
-#endif
-}
 
 static double bench_now_ms(void) {
     struct timespec ts;
@@ -104,11 +90,15 @@ int run_bench(void) {
      * thread pool's scheduling jitter (tens of %) dwarfs the sphere's
      * sub-ms cost, and the least-contended run is the cleanest estimate
      * of the actual compute. AVG/MAX are printed for context only. */
-    long nthreads = bench_host_cores();
+    sysinfo host;
+    sysinfo_query(&host);
     const char *thr_env = getenv("RT_CPU_THREADS");
     printf("R'lyeh reflective-sphere benchmark\n");
-    printf("  res=%dx%d  bounce_budget=4  frames/measure=%d  host_cores=%ld  RT_CPU_THREADS=%s\n",
-           W, H, N, nthreads, thr_env ? thr_env : "(default=all)");
+    printf("  host: %s, %d cores / %d threads, %s %s\n",
+           host.cpu_model[0] ? host.cpu_model : "unknown CPU",
+           host.cpu_physical, host.cpu_logical, host.os_name, host.os_version);
+    printf("  res=%dx%d  bounce_budget=4  frames/measure=%d  host_cores=%d  RT_CPU_THREADS=%s\n",
+           W, H, N, host.cpu_logical, thr_env ? thr_env : "(default=all)");
     printf("  base scene: %d spheres, %d cones, %d cylinders, %d heightfields\n\n",
            s->sphere_count, s->cone_count, s->cylinder_count,
            s->heightfield_count);

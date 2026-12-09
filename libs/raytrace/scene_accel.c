@@ -22,6 +22,10 @@ void rt_scene_accel_dispose(rt_scene_accel *a) {
 }
 
 int rt_scene_accel_resolve(rt_scene_accel *a, scene *s) {
+    return rt_scene_accel_resolve_ex(a, s, 1);
+}
+
+int rt_scene_accel_resolve_ex(rt_scene_accel *a, scene *s, int skin) {
     if (s->mesh_count <= 0) return 1;
 
     if (a->mesh_capacity < s->mesh_count) {
@@ -55,7 +59,7 @@ int rt_scene_accel_resolve(rt_scene_accel *a, scene *s) {
     /* Skinning pass: deform skinned meshes from rest pose into mesh-local
      * space, then rebuild each skinned mesh's BVH (vertices moved). Rigid
      * meshes are untouched. */
-    if (s->skin_count > 0) {
+    if (skin && s->skin_count > 0) {
         scene_apply_skinning(s, a->node_world);
         for (int mi = 0; mi < s->mesh_count; mi++) {
             if (s->meshes[mi].skin_index >= 0) {

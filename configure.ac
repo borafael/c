@@ -172,11 +172,28 @@ if test "x$build_term" = "xyes"; then
 fi
 AM_CONDITIONAL([BUILD_TTYCAM], [test "x$build_ttycam" = "xyes"])
 
+# libs/net links Winsock on Windows; POSIX hosts need nothing extra.
+case $host_os in
+    mingw*|cygwin*|msys*) NET_LIBS="-lws2_32" ;;
+    *)                    NET_LIBS="" ;;
+esac
+AC_SUBST([NET_LIBS])
+
+# libs/sysinfo reads GPUs, power and the machine ID through IOKit on
+# macOS; Linux and Windows need nothing extra (DXGI is loaded at run time).
+case $host_os in
+    darwin*) SYSINFO_LIBS="-framework IOKit -framework CoreFoundation" ;;
+    *)       SYSINFO_LIBS="" ;;
+esac
+AC_SUBST([SYSINFO_LIBS])
+
 # Tell Autoconf which Makefiles to generate
 AC_CONFIG_FILES([
     Makefile
     libs/math/Makefile
     libs/thread/Makefile
+    libs/net/Makefile
+    libs/sysinfo/Makefile
     libs/physics/Makefile
     libs/scene/Makefile
     libs/raytrace/Makefile
@@ -212,6 +229,8 @@ AC_CONFIG_FILES([
     apps/dungeon/Makefile
     apps/outpost/Makefile
     apps/kmeans/Makefile
+    apps/rtworker/Makefile
+    apps/rtbench/Makefile
     apps/ricochet/Makefile
     apps/bestiary/Makefile
     apps/planetoid/Makefile
