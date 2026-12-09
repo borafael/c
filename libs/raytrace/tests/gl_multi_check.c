@@ -137,6 +137,23 @@ static int bands_match(rt_renderer *m, const frame *got, const frame *const *ref
     return 1;
 }
 
+/* Largest per-channel difference between two ARGB pixels. */
+static int px_diff(uint32_t a, uint32_t b) {
+    int d = 0;
+    for (int c = 0; c < 24; c += 8) {
+        int x = (int)(a >> c & 255), y = (int)(b >> c & 255);
+        if (abs(x - y) > d) d = abs(x - y);
+    }
+    return d;
+}
+
+/* Share of pixels within 8/255 of each other. */
+static double close_share(const frame *a, const frame *b) {
+    int n = 0;
+    for (int i = 0; i < a->w * a->h; i++) n += px_diff(a->px[i], b->px[i]) <= 8;
+    return (double)n / (a->w * a->h);
+}
+
 int main(void) {
     if (make_context() != 0) return 2;
     rt_renderer *gl = rt_renderer_create(RT_BACKEND_OPENGL);
@@ -215,6 +232,60 @@ int main(void) {
     }
     CHECK(all_ok, "6 poses: every band matches (OpenGL band reuses the shared skinning)");
     scene_destroy(s);
+
+    printf("Shadows, CPU vs OpenGL:\n");
+    {
+        frame cpu_sh, gl_sh, gl_plain;
+        frame_init(&cpu_sh, W, H); frame_init(&gl_sh, W, H); frame_init(&gl_plain, W, H);
+        s = spheres_scene();
+        render(gl, s, cam, &gl_plain);
+        render(cpu, s, cam, &cpu_full);
+        render(gl, s, cam, &gl_full);
+        double plain_close = close_share(&cpu_full, &gl_full);
+        for (int i = 0; i < s->light_count; i++) s->lights[i].casts_shadows = 1;
+        render(cpu, s, cam, &cpu_sh);
+        render(gl, s, cam, &gl_sh);
+        int darker_cpu = 0, darker_gl = 0;
+        for (int i = 0; i < W * H; i++) {
+            darker_cpu += px_diff(cpu_sh.px[i], cpu_full.px[i]) > 20;
+            darker_gl  += px_diff(gl_sh.px[i], gl_plain.px[i]) > 20;
+        }
+        CHECK(darker_gl > W * H / 100, "OpenGL draws shadows (%.1f%% of pixels darker; CPU %.1f%%)",
+              100.0 * darker_gl / (W * H), 100.0 * darker_cpu / (W * H));
+        double sh_close = close_share(&cpu_sh, &gl_sh);
+        CHECK(sh_close >= plain_close - 0.01,
+              "CPU and OpenGL shadows agree: %.1f%% of pixels within 8/255 (%.1f%% unshadowed)",
+              100.0 * sh_close, 100.0 * plain_close);
+        write_ppm(&cpu_sh, "cpu_shadows.ppm");
+        write_ppm(&gl_sh, "gl_shadows.ppm");
+
+        /* Nothing that blocks: exactly the unshadowed picture. */
+        for (int i = 0; i < s->sphere_count; i++) {
+            scene_material mm = s->materials[s->spheres[i].material];
+            mm.no_shadow = 1;
+            s->spheres[i].material = scene_add_material(s, mm);
+        }
+        render(gl, s, cam, &gl_sh);
+        CHECK(memcmp(gl_sh.px, gl_plain.px, sizeof(uint32_t) * W * H) == 0,
+              "no_shadow spheres: OpenGL frame identical to the unshadowed one");
+        scene_destroy(s);
+
+        /* The any-hit BVH walk agrees with the linear scan. */
+        s = spheres_scene();
+        for (int i = 0; i < s->light_count; i++) s->lights[i].casts_shadows = 1;
+        render(gl, s, cam, &gl_sh);
+        setenv("RT_GPU_BVH", "0", 1);
+        rt_renderer *gl_lin = rt_renderer_create(RT_BACKEND_OPENGL);
+        unsetenv("RT_GPU_BVH");
+        if (gl_lin) {
+            render(gl_lin, s, cam, &gl_plain);
+            CHECK(memcmp(gl_sh.px, gl_plain.px, sizeof(uint32_t) * W * H) == 0,
+                  "shadows with the GPU scene BVH identical to the linear scan");
+            rt_renderer_destroy(gl_lin);
+        }
+        scene_destroy(s);
+        frame_free(&cpu_sh); frame_free(&gl_sh); frame_free(&gl_plain);
+    }
 
     rt_renderer_destroy(m);
     rt_renderer_destroy(gl);

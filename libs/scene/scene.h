@@ -401,8 +401,8 @@ typedef struct {
                             * towards it (one shadow ray per shaded point)
                             * and loses this light's n·l term if anything
                             * blocks it. 0 (default) = plain n·l, no rays,
-                            * exactly the pre-shadow behaviour. CPU backend
-                            * only for now: the OpenGL backend ignores it. */
+                            * exactly the pre-shadow behaviour.
+                            * Both backends (CPU, OpenGL). */
 } scene_light;
 
 /* ============================ Black holes ================================

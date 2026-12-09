@@ -189,7 +189,7 @@ static void usage(const char *argv0) {
     printf("  --seed N           Random seed (default: time)\n");
     printf("  --sim SECONDS      Headless AI vs AI; prints goals and stats\n");
     printf("  --shot out.ppm     Headless: render one frame (after --sim seconds, default 6)\n");
-    printf("  --shadows          Sun shadows (shadow rays; CPU renderer only; G toggles)\n");
+    printf("  --shadows          Sun shadows (shadow rays; G toggles)\n");
     printf("  --res WxH          Resolution for --shot / --bench (default 1280x720)\n");
     printf("  --bench N          Headless: time N CPU renders of a mid-match frame\n");
 }
