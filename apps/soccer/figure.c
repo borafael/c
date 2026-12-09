@@ -132,15 +132,20 @@ static int skeleton(bone *out, const figure_pose *ps, const figure_kit *kit, int
         out[n++] = (bone){vector_add(an, (vector){0.09f, -0.02f, 0}), BOOT_R, kit->boots};
     }
 #undef UPPER
-    /* Tip the whole body around the hips, then stand it on the grass:
-     * the lowest sphere touches y = 0, plus the pose's lift. */
-    float low = 1e9f;
+    /* Tip the whole body around the hips, then stand it on the grass: the
+     * lowest sphere touches y = 0, plus the pose's lift. A soft minimum,
+     * so when the other foot takes over as the lowest the body eases
+     * across instead of popping. */
+    const float soft = 0.04f;
+    float low = 1e9f, sum = 0.0f;
     for (int i = 0; i < n; i++) {
         vector v = vector_sub(out[i].p, hips);
         v = roll_right(pitch_fwd(v, D2R(ps->pitch)), D2R(ps->roll));
         out[i].p = vector_add(hips, v);
         low = fminf(low, out[i].p.y - out[i].r);
     }
+    for (int i = 0; i < n; i++) sum += expf(-(out[i].p.y - out[i].r - low) / soft);
+    low -= soft * logf(sum);
     for (int i = 0; i < n; i++) out[i].p.y += ps->lift - low;
     return n;
 }
@@ -211,13 +216,14 @@ static vector fly(const bone *b, float t, vector dir, unsigned seed) {
 }
 
 void figure_add_scattered(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
-                          float x, float z, float heading, float t, vector dir, unsigned seed) {
-    bone b[MAX_SPHERES];
+                          float x, float z, float heading, float hx, float hz, float hheading,
+                          float t, float back, vector dir, unsigned seed) {
+    bone burst[MAX_SPHERES], b[MAX_SPHERES];
+    world_bones(burst, p, kit, chest_material, hx, hz, hheading);
     int n = world_bones(b, p, kit, chest_material, x, z, heading);
-    float back = t > SCATTER_FLY ? (t - SCATTER_FLY) / (FIGURE_SCATTER_TIME - SCATTER_FLY) : 0.0f;
-    back = back >= 1.0f ? 1.0f : back * back * (3.0f - 2.0f * back);
+    back = back <= 0.0f ? 0.0f : back >= 1.0f ? 1.0f : back * back * (3.0f - 2.0f * back);
     for (int i = 0; i < n; i++) {
-        vector at = fly(&b[i], fminf(t, SCATTER_FLY), dir, seed * 31u + (unsigned)i);
+        vector at = fly(&burst[i], fminf(t, SCATTER_FLY), dir, seed * 31u + (unsigned)i);
         /* Home again: a hop back up into place. */
         vector home = b[i].p;
         vector q = vector_add(at, vector_scale(vector_sub(home, at), back));

@@ -249,9 +249,11 @@ void render_build(render_ctx *r, scene *s, const match *m) {
             tex_rotated(r->player_px[i], r->flag_body[pl->team], axes);
             int chest = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
             figure_pose pose = anim_pose(m, i);
-            if (pl->action == ACT_FOULED && pl->action_t < FIGURE_SCATTER_TIME)
+            float since, back = anim_scatter(m, i, &since);
+            if (back >= 0.0f)
                 figure_add_scattered(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f,
-                                     pl->action_t, pl->hit_dir, (unsigned)i + 1u);
+                                     pl->hit_at.x, pl->hit_at.z, pl->hit_facing,
+                                     since, back, pl->hit_dir, (unsigned)i + 1u);
             else
                 figure_add(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f);
             continue;
