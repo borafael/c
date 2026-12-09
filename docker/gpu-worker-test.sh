@@ -52,12 +52,13 @@ for w in $WORKERS; do
 done
 echo "  up: $(docker logs rt-gpu 2>&1 | grep "ready in")"
 
-# Trials off on the host: llvmpipe shares this machine's CPU with
+# 400 frames so the run outlasts the workers' 5 s status lines, which the
+# last check reads. Trials off on the host: llvmpipe shares this machine's CPU with
 # everything else, so the host would rightly leave a worker out, and this
 # test is about every worker's bands coming back right.
-echo "running the host for 150 frames"
+echo "running the host for 400 frames"
 docker run --rm --name rt-host --network "$NET" -e RT_MULTI_PROBE=0 "$IMAGE" \
-    "$SPLIT" --spec cpu:2,remote:auto --size 256x144 --frames 150 --every 15 \
+    "$SPLIT" --spec cpu:2,remote:auto --size 256x144 --frames 400 --every 40 \
              --verify --tolerance 0.5 --gbuffer > "$OUT/host.log" 2>&1 && host_rc=0 || host_rc=$?
 for w in $WORKERS; do docker logs "rt-$w" > "$OUT/$w.log" 2>&1 || true; done
 
