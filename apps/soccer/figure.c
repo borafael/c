@@ -172,47 +172,83 @@ void figure_add(scene *s, const figure_pose *p, const figure_kit *kit, int chest
 
 /* ---------------------------------------------------------------- Scatter */
 
-#define SCATTER_FLY    1.0f     /* s bursting out, bouncing, rolling */
+#define SCATTER_MAX    4.0f     /* s simulated at most (all at rest well before) */
 #define SCATTER_DT     (1.0f / 120.0f)
 #define SCATTER_G      9.8f
-#define SCATTER_BOUNCE 0.45f    /* vertical speed kept per bounce */
-#define SCATTER_SKID   0.7f     /* horizontal speed kept per bounce */
-#define SCATTER_ROLL   2.5f     /* 1/s, rolling to a stop */
+#define SCATTER_BOUNCE 0.6f     /* vertical speed kept per bounce off the grass */
+#define SCATTER_SETTLE 0.35f    /*   below this (m/s) it stops hopping and rolls */
+#define SCATTER_SKID   0.85f    /* horizontal speed kept per bounce */
+#define SCATTER_ROLL   1.1f     /* 1/s, rolling to a stop */
+#define SCATTER_HIT    0.7f     /* restitution between two pieces */
 
 static float hash01(unsigned *st) {
     *st = *st * 1664525u + 1013904223u;
     return (float)(*st >> 8) / 16777216.0f;
 }
 
-/* Where sphere `b` has got to `t` s after the burst. */
-static vector fly(const bone *b, float t, vector dir, unsigned seed) {
-    unsigned st = seed * 2654435761u + 12345u;
-    float push = 2.5f + 3.0f * hash01(&st);
-    float side = (hash01(&st) * 2.0f - 1.0f) * 2.5f;
-    float back = (hash01(&st) * 2.0f - 1.0f) * 1.0f;
+/* All the pieces `t` s after the burst, into `at`: launched along `dir`
+ * with a seeded spread, bouncing off the grass and off each other, then
+ * rolling until still. Pieces that start out overlapping (they're one
+ * body) don't collide until they have come apart. */
+static void scatter_sim(const bone *b, int n, float t, vector dir, unsigned seed, vector *at) {
+    vector v[MAX_SPHERES];
+    unsigned char apart[MAX_SPHERES][MAX_SPHERES];
     vector across = {-dir.z, 0, dir.x};
-    vector v = vector_add(vector_scale(dir, push + back), vector_scale(across, side));
-    v.y = 1.5f + 3.5f * hash01(&st);
-    vector p = b->p;
+    for (int i = 0; i < n; i++) {
+        unsigned st = (seed * 31u + (unsigned)i) * 2654435761u + 12345u;
+        float push = 2.5f + 3.0f * hash01(&st);
+        float side = (hash01(&st) * 2.0f - 1.0f) * 2.5f;
+        float back = (hash01(&st) * 2.0f - 1.0f) * 1.0f;
+        v[i] = vector_add(vector_scale(dir, push + back), vector_scale(across, side));
+        v[i].y = 1.5f + 3.5f * hash01(&st);
+        at[i] = b[i].p;
+    }
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++)
+            apart[i][j] = vector_magnitude(vector_sub(at[i], at[j])) >= b[i].r + b[j].r;
+    t = fminf(t, SCATTER_MAX);
     for (float s = 0.0f; s < t; s += SCATTER_DT) {
-        v.y -= SCATTER_G * SCATTER_DT;
-        p = vector_add(p, vector_scale(v, SCATTER_DT));
-        if (p.y < b->r) {
-            p.y = b->r;
-            if (v.y < 0.0f) {
-                v.y = -v.y * SCATTER_BOUNCE;
-                v.x *= SCATTER_SKID;
-                v.z *= SCATTER_SKID;
-                if (v.y < 0.4f) v.y = 0.0f;
+        for (int i = 0; i < n; i++) {
+            v[i].y -= SCATTER_G * SCATTER_DT;
+            at[i] = vector_add(at[i], vector_scale(v[i], SCATTER_DT));
+            if (at[i].y < b[i].r) {
+                at[i].y = b[i].r;
+                if (v[i].y < 0.0f) {
+                    v[i].y = -v[i].y * SCATTER_BOUNCE;
+                    v[i].x *= SCATTER_SKID;
+                    v[i].z *= SCATTER_SKID;
+                    if (v[i].y < SCATTER_SETTLE) v[i].y = 0.0f;
+                }
+            }
+            if (at[i].y <= b[i].r + 1e-3f && v[i].y == 0.0f) {
+                float k = fmaxf(0.0f, 1.0f - SCATTER_ROLL * SCATTER_DT);
+                v[i].x *= k;
+                v[i].z *= k;
             }
         }
-        if (p.y <= b->r + 1e-3f && v.y == 0.0f) {
-            float k = fmaxf(0.0f, 1.0f - SCATTER_ROLL * SCATTER_DT);
-            v.x *= k;
-            v.z *= k;
-        }
+        /* Knocks between pieces: push apart, swap the closing speed
+         * (weighted by size: mass ~ r^3). */
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++) {
+                vector d = vector_sub(at[j], at[i]);
+                float l = vector_magnitude(d), min = b[i].r + b[j].r;
+                if (l >= min) { apart[i][j] = 1; continue; }
+                if (!apart[i][j] || l < 1e-5f) continue;
+                vector nrm = vector_scale(d, 1.0f / l);
+                float mi = b[i].r * b[i].r * b[i].r, mj = b[j].r * b[j].r * b[j].r;
+                float wi = mj / (mi + mj), wj = mi / (mi + mj);
+                at[i] = vector_sub(at[i], vector_scale(nrm, (min - l) * wi));
+                at[j] = vector_add(at[j], vector_scale(nrm, (min - l) * wj));
+                float closing = vector_dot(vector_sub(v[i], v[j]), nrm);
+                if (closing > 0.0f) {
+                    float imp = (1.0f + SCATTER_HIT) * closing;
+                    v[i] = vector_sub(v[i], vector_scale(nrm, imp * wi));
+                    v[j] = vector_add(v[j], vector_scale(nrm, imp * wj));
+                }
+                if (at[i].y < b[i].r) at[i].y = b[i].r;
+                if (at[j].y < b[j].r) at[j].y = b[j].r;
+            }
     }
-    return p;
 }
 
 void figure_add_scattered(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
@@ -222,8 +258,10 @@ void figure_add_scattered(scene *s, const figure_pose *p, const figure_kit *kit,
     world_bones(burst, p, kit, chest_material, hx, hz, hheading);
     int n = world_bones(b, p, kit, chest_material, x, z, heading);
     back = back <= 0.0f ? 0.0f : back >= 1.0f ? 1.0f : back * back * (3.0f - 2.0f * back);
+    vector pieces[MAX_SPHERES];
+    scatter_sim(burst, n, t, dir, seed, pieces);
     for (int i = 0; i < n; i++) {
-        vector at = fly(&burst[i], fminf(t, SCATTER_FLY), dir, seed * 31u + (unsigned)i);
+        vector at = pieces[i];
         /* Home again: a hop back up into place. */
         vector home = b[i].p;
         vector q = vector_add(at, vector_scale(vector_sub(home, at), back));

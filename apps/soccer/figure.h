@@ -38,8 +38,8 @@ void figure_add(scene *s, const figure_pose *p, const figure_kit *kit, int chest
                 float x, float z, float heading);
 
 /* Fouled: the spheres burst apart along `dir` (xz, unit) from the figure
- * standing at (hx, hz) facing `hheading`, bounce and roll on the grass
- * (`t` s after the foul; they come to rest within about a second), and,
+ * standing at (hx, hz) facing `hheading`, bounce off the grass and off
+ * each other and roll until still (`t` s after the foul), and,
  * as `back` goes 0 -> 1, fly back together into `p` at (x, z) facing
  * `heading` (where the player is now, e.g. moved onto the free-kick
  * spot). Worked out from t and back alone (each sphere's flight is re-run

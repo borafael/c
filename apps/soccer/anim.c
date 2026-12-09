@@ -127,7 +127,11 @@ static figure_pose run_cycle(float stride, float speed) {
          * a smooth bump rather than a hinge snapping open. */
         float swing = 0.5f + 0.5f * c;
         p.knee[i] = 6.0f + a * (12.0f + 58.0f * swing * swing);
-        p.shoulder[i] = -(4.0f + 30.0f * a) * s;
+        /* Arms opposite the legs. They swing further back than forward,
+         * and back past the body's lean (shoulder angles ride on it). */
+        float arm = -s;
+        p.shoulder[i] = arm > 0.0f ? (4.0f + 30.0f * a) * arm
+                                   : (6.0f + 52.0f * a) * arm - 0.8f * p.lean * -arm;
         p.elbow[i] = 18.0f + 55.0f * a;
         p.splay[i] = 10.0f;
     }
