@@ -24,6 +24,8 @@ typedef struct {
     vector    cam_pos;                          /* follow cam: smoothed eye */
     float     cam_heading;                      /* follow cam: smoothed yaw */
     int       cam_follow;                       /* follow cam: who, -1 none */
+    int       replay;                           /* drawing a replay (set by the caller) */
+    int       cam_replay;                       /* follow cam: `replay` it was last placed for */
     cam_mode  cam;
     int       shadows;                          /* the lights cast shadows (shadow rays) */
     int       night;                            /* no sun: four corner floodlights */
@@ -46,6 +48,7 @@ enum {
     HUD_NO_BANNERS = 2,   /* a menu is open: skip GOAL / kickoff / FULL TIME */
     HUD_REPLAY     = 4,   /* showing a recorded frame: REPLAY tag, no banners */
     HUD_REPLAY_SKIP = 8,  /* ... and how to skip it */
+    HUD_REPLAY_OFFER = 16, /* dead ball: "B REPLAY" (the play that just ended) */
 };
 void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
                 int flags);

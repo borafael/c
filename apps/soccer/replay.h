@@ -20,6 +20,12 @@ typedef struct {
     long   total;          /* frames recorded so far */
     long   cut;            /* earliest frame a replay may start at */
     match_phase last_phase;
+    /* The last stretch of open play, kept when the ball goes dead (out,
+     * foul, offside) so it can still be shown after the restart has been
+     * set up: frames [play_first, play_end], -1 when there's none. */
+    long   play_first, play_end;
+    long   play_start;     /* first frame of the current open play */
+    int    play_seen;      /* already replayed */
 
     /* Playback. */
     int    active;
@@ -42,6 +48,10 @@ void replay_record(replay *r, const match *m);
 int  replay_start_goal(replay *r, long goal, int goal_side);
 /* Instant replay of the last `seconds`. */
 int  replay_start_last(replay *r, float seconds);
+/* The play that just ended (the ball went dead): is there one not yet
+ * shown, and show it (its last moments in slow motion). */
+int  replay_play_available(const replay *r);
+int  replay_start_play(replay *r);
 /* Advance playback by dt real seconds; 0 once it has finished. */
 int  replay_step(replay *r, float dt);
 void replay_stop(replay *r);

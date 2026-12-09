@@ -292,9 +292,27 @@ void render_build(render_ctx *r, scene *s, const match *m) {
 
 /* ------------------------------------------------------------- Camera */
 
-/* Who the follow camera chases: the human's selected player, else (demo)
- * whoever has or last touched the ball. */
-static int follow_target(const match *m) {
+/* Who the follow camera chases. Live: the human's selected player, else
+ * (demo) whoever has or last touched the ball. In a replay: the play, so
+ * the carrier, or with the ball loose whoever is nearest it; the current
+ * target is kept unless someone else is clearly nearer, so a pass hands
+ * over once instead of flickering. */
+#define FOLLOW_HANDOVER 2.0f   /* m nearer the ball before a replay cam switches */
+static int follow_target(const match *m, int replay, int current) {
+    if (replay) {
+        if (m->ball.carrier >= 0) return m->ball.carrier;
+        int best = -1;
+        float best_d = 1e9f, cur_d = 1e9f;
+        for (int i = 0; i < 2 * m->n_per_team; i++) {
+            if (m->pl[i].absent) continue;
+            float dx = m->pl[i].pos.x - m->ball.pos.x, dz = m->pl[i].pos.z - m->ball.pos.z;
+            float d = sqrtf(dx * dx + dz * dz);
+            if (d < best_d) { best_d = d; best = i; }
+            if (i == current) cur_d = d;
+        }
+        if (current >= 0 && !m->pl[current].absent && cur_d < best_d + FOLLOW_HANDOVER) return current;
+        return best >= 0 ? best : 0;
+    }
     for (int t = 0; t < 2; t++)
         if (m->team[t].human) return match_pid(m, t, m->team[t].active);
     if (m->ball.carrier >= 0) return m->ball.carrier;
@@ -307,11 +325,12 @@ static int follow_target(const match *m) {
  * really moving, so stopping or dribbling in circles doesn't whip it round. */
 static void follow_camera(render_ctx *r, scene_camera *cam, const match *m, float dt) {
     const pitch *p = &m->p;
-    int id = follow_target(m);
+    /* Cut only when entering the mode or going in / out of a replay;
+     * switching players glides. */
+    int snap = !r->cam_init || dt <= 0.0f || r->cam_follow < 0 || r->cam_replay != r->replay;
+    int id = follow_target(m, r->replay, snap ? -1 : r->cam_follow);
     const player *pl = &m->pl[id];
     const float back = 7.5f, up = 3.4f, ahead = 5.0f;
-    /* Cut only when entering the mode; switching players glides. */
-    int snap = !r->cam_init || dt <= 0.0f || r->cam_follow < 0;
 
     float vx = pl->vel.x, vz = pl->vel.z;
     float speed = sqrtf(vx * vx + vz * vz);
@@ -344,6 +363,7 @@ static void follow_camera(render_ctx *r, scene_camera *cam, const match *m, floa
     if (snap) r->cam_pos = want;
     else r->cam_pos = vector_add(r->cam_pos, vector_scale(vector_sub(want, r->cam_pos), 1.0f - expf(-dt * 6.0f)));
     r->cam_follow = id;
+    r->cam_replay = r->replay;
     r->cam_init = 1;
 
     vector look = {pl->pos.x + h.x * fwd, 0.6f, pl->pos.z + h.z * fwd};
@@ -498,6 +518,10 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
                  m->team[1].score, away->code);
         hud_text_center(t, h / 3 + 30 * sc, buf, sc * 2, 0xFFFFFFFF);
     }
+    /* Dead ball: the play that led to it can be seen again (under the
+     * restart banner while that shows). */
+    if ((flags & HUD_REPLAY_OFFER) && !(flags & HUD_NO_BANNERS))
+        hud_text_center(t, h / 4 + 34 * sc, "B  REPLAY", sc, 0xFFFFD84A);
 
     /* Shot power. */
     if (m->charge > 0.0f && !(flags & HUD_REPLAY)) {
