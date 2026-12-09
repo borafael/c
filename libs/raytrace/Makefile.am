@@ -95,6 +95,12 @@ tests_check_remote_LDADD   = libraytrace.la \
                              $(top_builddir)/libs/net/libnet.la \
                              $(CHECK_LIBS) $(GL_LIBS) $(NET_LIBS) -lm -lpthread
 TESTS += tests/check_remote
+
+check_PROGRAMS += tests/check_shadows
+tests_check_shadows_SOURCES = tests/check_shadows.c
+tests_check_shadows_CFLAGS  = $(tests_check_scene_bvh_CFLAGS)
+tests_check_shadows_LDADD   = $(tests_check_scene_bvh_LDADD)
+TESTS += tests/check_shadows
 endif
 endif
 

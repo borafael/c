@@ -167,7 +167,8 @@ void render_build(render_ctx *r, scene *s, const match *m) {
     scene_clear(s);
     scene_set_background(s, (scene_color){118, 168, 226}, -1);
     scene_set_ambient(s, 0.36f);
-    scene_add_light(s, (scene_light){.direction = vector_normalize(SUN), .intensity = 0.82f});
+    scene_add_light(s, (scene_light){.direction = vector_normalize(SUN), .intensity = 0.82f,
+                                     .casts_shadows = r->shadows});
     scene_add_light(s, (scene_light){.direction = vector_normalize((vector){-0.4f, 0.5f, 0.7f}), .intensity = 0.22f});
 
     const pitch *p = &m->p;
@@ -187,6 +188,7 @@ void render_build(render_ctx *r, scene *s, const match *m) {
 
     int m_ring = add_mat(s, (scene_color){255, 226, 60}, 0.0f, 1);
     int m_ball_ring = add_mat(s, (scene_color){235, 40, 40}, 0.0f, 1);
+    s->materials[m_ring].no_shadow = s->materials[m_ball_ring].no_shadow = 1;   /* HUD, not things */
 
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         const player *pl = &m->pl[i];
@@ -444,7 +446,7 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
 
     if (flags & HUD_HELP) {
         const char *l1 = "WASD MOVE  SHIFT SPRINT  J PASS  K HOLD SHOOT  SPACE SLIDE  L SWITCH";
-        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
+        const char *l2 = "ESC MENU  C CAMERA  B REPLAY  G SHADOWS  M PRACTICE  R RESTART  H HELP  TAB CPU/GPU  - = RES";
         int s1 = sc > 1 ? sc - 1 : 1;
         hud_blend_rect(t, 0, h - 22 * s1, w, 22 * s1, 0x000000, 0.45f);
         hud_text_center(t, h - 19 * s1, l1, s1, 0xFFFFFFFF);

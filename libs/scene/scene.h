@@ -73,6 +73,9 @@ typedef struct {
     int            tex_index;     /* SCENE_TEX_IMAGE: index into scene->textures */
     float          reflectivity;  /* 0 = matte, 1 = perfect mirror */
     int            unlit;         /* 1 = skip shading, use raw albedo */
+    int            no_shadow;     /* 1 = never blocks a shadow-casting light
+                                   * (see scene_light.casts_shadows); 0 = casts,
+                                   * the default */
     int            portal_index;  /* -1 = not a portal; >= 0 indexes scene->portals.
                                    * When set, the surface acts as a portal:
                                    * rays are teleported via the portal's exit
@@ -392,8 +395,14 @@ typedef struct {
 
 /* ============================== Lights =================================== */
 typedef struct {
-    vector direction;
+    vector direction;      /* towards the light (unit) */
     float  intensity;
+    int    casts_shadows;  /* 1 = a surface lit by it first checks the path
+                            * towards it (one shadow ray per shaded point)
+                            * and loses this light's n·l term if anything
+                            * blocks it. 0 (default) = plain n·l, no rays,
+                            * exactly the pre-shadow behaviour. CPU backend
+                            * only for now: the OpenGL backend ignores it. */
 } scene_light;
 
 /* ============================ Black holes ================================

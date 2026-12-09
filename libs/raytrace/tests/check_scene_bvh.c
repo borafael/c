@@ -197,6 +197,20 @@ START_TEST(test_many_spheres)
 }
 END_TEST
 
+/* Shadow rays use the scene BVH too: still identical to linear. */
+START_TEST(test_random_mix_shadows)
+{
+    for (int seed = 21; seed <= 24; seed++) {
+        rng = 0x27D4EB2Fu * (uint32_t)seed;
+        scene *s = scene_create();
+        build_mix(s, 300, 8.0f);
+        for (int i = 0; i < s->light_count; i++) s->lights[i].casts_shadows = 1;
+        assert_same(s, (vector){14, 9, 16}, (vector){0, 2, 0});
+        scene_destroy(s);
+    }
+}
+END_TEST
+
 /* No BVH-managed primitives at all (just a plane): must still render. */
 START_TEST(test_plane_only)
 {
@@ -218,6 +232,7 @@ Suite *scene_bvh_suite(void)
     tcase_add_test(tc, test_grazing_floor);
     tcase_add_test(tc, test_many_spheres);
     tcase_add_test(tc, test_plane_only);
+    tcase_add_test(tc, test_random_mix_shadows);
     suite_add_tcase(s, tc);
     return s;
 }

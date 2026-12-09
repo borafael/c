@@ -437,6 +437,7 @@ void rt_wire_encode_frame(rt_wire_encoder *e, const scene *s,
     net_put_u32(w, (uint32_t)s->light_count);
     for (int i = 0; i < s->light_count; i++) {
         put_vec(w, s->lights[i].direction); net_put_f32(w, s->lights[i].intensity);
+        net_put_i32(w, s->lights[i].casts_shadows);
     }
     net_put_u32(w, (uint32_t)s->blackhole_count);
     for (int i = 0; i < s->blackhole_count; i++) {
@@ -449,6 +450,7 @@ void rt_wire_encode_frame(rt_wire_encoder *e, const scene *s,
         net_put_i32(w, (int32_t)p->tex_kind); net_put_f32(w, p->tex_scale);
         net_put_i32(w, p->tex_index); net_put_f32(w, p->reflectivity);
         net_put_i32(w, p->unlit); net_put_i32(w, p->portal_index);
+        net_put_i32(w, p->no_shadow);
         for (int k = 0; k < 16; k++) net_put_f32(w, p->world_to_obj.m[k]);
     }
     net_put_u32(w, (uint32_t)s->portal_count);
@@ -817,17 +819,18 @@ int rt_wire_decode_frame(rt_wire_decoder *d, const uint8_t *payload, size_t len,
         p->ux = get_vec(r); p->uy = get_vec(r); p->uz = get_vec(r);
         p->material = net_get_i32(r);
     }
-    if ((n = GET_COUNT(r, s->lights, s->light_capacity, 16)) < 0) goto bad;
+    if ((n = GET_COUNT(r, s->lights, s->light_capacity, 20)) < 0) goto bad;
     s->light_count = n;
     for (int i = 0; i < n; i++) {
         s->lights[i].direction = get_vec(r); s->lights[i].intensity = net_get_f32(r);
+        s->lights[i].casts_shadows = net_get_i32(r);
     }
     if ((n = GET_COUNT(r, s->blackholes, s->blackhole_capacity, 16)) < 0) goto bad;
     s->blackhole_count = n;
     for (int i = 0; i < n; i++) {
         s->blackholes[i].center = get_vec(r); s->blackholes[i].mass = net_get_f32(r);
     }
-    if ((n = GET_COUNT(r, s->materials, s->material_capacity, 94)) < 0) goto bad;
+    if ((n = GET_COUNT(r, s->materials, s->material_capacity, 98)) < 0) goto bad;
     s->material_count = n;
     for (int i = 0; i < n; i++) {
         scene_material *p = &s->materials[i];
@@ -835,6 +838,7 @@ int rt_wire_decode_frame(rt_wire_decoder *d, const uint8_t *payload, size_t len,
         p->tex_kind = (scene_tex_kind)net_get_i32(r); p->tex_scale = net_get_f32(r);
         p->tex_index = net_get_i32(r); p->reflectivity = net_get_f32(r);
         p->unlit = net_get_i32(r); p->portal_index = net_get_i32(r);
+        p->no_shadow = net_get_i32(r);
         for (int k = 0; k < 16; k++) p->world_to_obj.m[k] = net_get_f32(r);
     }
     if ((n = GET_COUNT(r, s->portals, s->portal_capacity, 36)) < 0) goto bad;
