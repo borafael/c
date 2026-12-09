@@ -145,14 +145,83 @@ static int skeleton(bone *out, const figure_pose *ps, const figure_kit *kit, int
     return n;
 }
 
-void figure_add(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
-                float x, float z, float heading) {
-    bone b[MAX_SPHERES];
+/* The skeleton's spheres in world space. */
+static int world_bones(bone *b, const figure_pose *p, const figure_kit *kit, int chest_material,
+                       float x, float z, float heading) {
     int n = skeleton(b, p, kit, chest_material);
     float c = cosf(heading), sn = sinf(heading);
     for (int i = 0; i < n; i++) {
         vector l = b[i].p;
-        vector w = {x + l.x * c - l.z * sn, l.y, z + l.x * sn + l.z * c};
-        scene_add_sphere(s, (scene_sphere){.center = w, .radius = b[i].r, .material = b[i].mat});
+        b[i].p = (vector){x + l.x * c - l.z * sn, l.y, z + l.x * sn + l.z * c};
+    }
+    return n;
+}
+
+void figure_add(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
+                float x, float z, float heading) {
+    bone b[MAX_SPHERES];
+    int n = world_bones(b, p, kit, chest_material, x, z, heading);
+    for (int i = 0; i < n; i++)
+        scene_add_sphere(s, (scene_sphere){.center = b[i].p, .radius = b[i].r, .material = b[i].mat});
+}
+
+/* ---------------------------------------------------------------- Scatter */
+
+#define SCATTER_FLY    1.0f     /* s bursting out, bouncing, rolling */
+#define SCATTER_DT     (1.0f / 120.0f)
+#define SCATTER_G      9.8f
+#define SCATTER_BOUNCE 0.45f    /* vertical speed kept per bounce */
+#define SCATTER_SKID   0.7f     /* horizontal speed kept per bounce */
+#define SCATTER_ROLL   2.5f     /* 1/s, rolling to a stop */
+
+static float hash01(unsigned *st) {
+    *st = *st * 1664525u + 1013904223u;
+    return (float)(*st >> 8) / 16777216.0f;
+}
+
+/* Where sphere `b` has got to `t` s after the burst. */
+static vector fly(const bone *b, float t, vector dir, unsigned seed) {
+    unsigned st = seed * 2654435761u + 12345u;
+    float push = 2.5f + 3.0f * hash01(&st);
+    float side = (hash01(&st) * 2.0f - 1.0f) * 2.5f;
+    float back = (hash01(&st) * 2.0f - 1.0f) * 1.0f;
+    vector across = {-dir.z, 0, dir.x};
+    vector v = vector_add(vector_scale(dir, push + back), vector_scale(across, side));
+    v.y = 1.5f + 3.5f * hash01(&st);
+    vector p = b->p;
+    for (float s = 0.0f; s < t; s += SCATTER_DT) {
+        v.y -= SCATTER_G * SCATTER_DT;
+        p = vector_add(p, vector_scale(v, SCATTER_DT));
+        if (p.y < b->r) {
+            p.y = b->r;
+            if (v.y < 0.0f) {
+                v.y = -v.y * SCATTER_BOUNCE;
+                v.x *= SCATTER_SKID;
+                v.z *= SCATTER_SKID;
+                if (v.y < 0.4f) v.y = 0.0f;
+            }
+        }
+        if (p.y <= b->r + 1e-3f && v.y == 0.0f) {
+            float k = fmaxf(0.0f, 1.0f - SCATTER_ROLL * SCATTER_DT);
+            v.x *= k;
+            v.z *= k;
+        }
+    }
+    return p;
+}
+
+void figure_add_scattered(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
+                          float x, float z, float heading, float t, vector dir, unsigned seed) {
+    bone b[MAX_SPHERES];
+    int n = world_bones(b, p, kit, chest_material, x, z, heading);
+    float back = t > SCATTER_FLY ? (t - SCATTER_FLY) / (FIGURE_SCATTER_TIME - SCATTER_FLY) : 0.0f;
+    back = back >= 1.0f ? 1.0f : back * back * (3.0f - 2.0f * back);
+    for (int i = 0; i < n; i++) {
+        vector at = fly(&b[i], fminf(t, SCATTER_FLY), dir, seed * 31u + (unsigned)i);
+        /* Home again: a hop back up into place. */
+        vector home = b[i].p;
+        vector q = vector_add(at, vector_scale(vector_sub(home, at), back));
+        q.y += 2.4f * back * (1.0f - back);
+        scene_add_sphere(s, (scene_sphere){.center = q, .radius = b[i].r, .material = b[i].mat});
     }
 }

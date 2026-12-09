@@ -59,6 +59,12 @@
 #define SLIDE_SLUGGISH   0.35f
 #define SLIDE_COOLDOWN   1.4f
 #define SLIDE_REACH      0.12f   /* extra reach on the ball while sliding */
+#define SLIDE_LEG        0.9f    /* the leg out in front: reaches the ball here */
+#define SLIDE_FOOT_R     0.42f   /*   within this (flat), below FOOT_HIGH */
+#define FOOT_HIGH        0.9f
+#define CLEAN_COS        0.0f    /* body hit with the ball on our half of them: clean */
+#define FOUL_DOWN        1.6f    /* s the fouled player stays down */
+#define FOUL_TIME        2.0f    /* dead-ball pause after a foul */
 #define TACKLED_NO_CAPTURE 0.45f
 
 #define KICKOFF_TIME     1.6f
@@ -336,6 +342,7 @@ static void setup_kickoff(match *m) {
             p->airborne = 0;
             p->dive_recover = 0.0f;
             p->action = ACT_NONE;
+            p->down = 0.0f;
             orient_facing(p->rot, p->facing);   /* flags face the rival half */
         }
     }
@@ -620,6 +627,7 @@ static void move_players(match *m, float dt, int frozen) {
         if (p->absent) continue;
         if (p->no_capture > 0.0f) p->no_capture -= dt;
         p->action_t += dt;
+        if (p->down > 0.0f) p->down -= dt;
         if (p->slide_cooldown > 0.0f) p->slide_cooldown -= dt;
         /* The restart taker stays on the spot until the ball is played. */
         if (frozen || (m->phase == PHASE_RESTART && i == m->restart_taker)) {
@@ -640,6 +648,10 @@ static void move_players(match *m, float dt, int frozen) {
         }
         if (p->dive_recover > 0.0f) {
             p->dive_recover -= dt;
+            p->vel = (vector){0, 0, 0};
+            continue;
+        }
+        if (p->down > 0.0f) {
             p->vel = (vector){0, 0, 0};
             continue;
         }
@@ -863,6 +875,7 @@ int match_slide(match *m, int pid, vector dir) {
     p->slide_cooldown = SLIDE_TIME + SLIDE_RECOVER + SLIDE_COOLDOWN;
     p->slide_dir = dir;
     p->facing = atan2f(dir.z, dir.x);
+    p->slide_won = 0;
     p->action = ACT_SLIDE;
     p->action_t = 0.0f;
     m->stats.slides++;
@@ -887,30 +900,105 @@ static void knock_loose(match *m, int by, vector vel) {
     m->kicks++;
 }
 
+/* Does a slider at `s` (going along `d`) reach the ball at `bp` (bit 1:
+ * with its sphere, or the leg out in front, low enough) / the body of a
+ * player at `cp` (bit 2)? */
+static int slide_touch(vector s, vector d, float r, vector bp, vector cp, float cr) {
+    int hit = 0;
+    vector foot = vector_add(s, vector_scale(d, SLIDE_LEG));
+    if (vector_magnitude(vector_sub(bp, s)) < r + BALL_RADIUS + SLIDE_REACH ||
+        (bp.y < FOOT_HIGH && flat_len(vector_sub(bp, foot)) < SLIDE_FOOT_R))
+        hit |= 1;
+    if (flat_len(vector_sub(cp, s)) < r + cr + 0.02f) {
+        /* Into the carrier's body: with the ball on the side of them our
+         * leg is going in on, it gets it anyway; with it beyond them (from
+         * behind, or behind and to the side) we only took the man. */
+        vector cb = flat(vector_sub(bp, cp)), cs = flat(vector_sub(foot, cp));
+        float c = vector_dot(cb, cs) / (flat_len(cb) * flat_len(cs) + 1e-6f);
+        hit |= c > CLEAN_COS ? 1 : 2;
+    }
+    return hit;
+}
+
+static void dead_ball(match *m, restart_kind kind, int team, vector spot);
+
+/* `by` slid into `victim` (the carrier) before getting the ball. */
+static void foul(match *m, int by, int victim) {
+    player *v = &m->pl[victim];
+    const player *f = &m->pl[by];
+    v->down = v->no_capture = FOUL_DOWN;
+    v->hit_dir = f->slide_dir;
+    v->vel = (vector){0, 0, 0};
+    v->action = ACT_FOULED;
+    v->action_t = 0.0f;
+    m->stats.fouls++;
+    const pitch *pt = &m->p;
+    int t = v->team, pen = match_in_own_box(m, f->team, v->pos);
+    vector spot;
+    if (pen) {
+        spot = (vector){team_dir(t) * (pt->half_len - pt->spot_dist), BALL_RADIUS, 0.0f};
+        m->stats.penalties++;
+    } else {
+        spot = (vector){clampf(m->ball.pos.x, -pt->half_len + 1.0f, pt->half_len - 1.0f), BALL_RADIUS,
+                        clampf(m->ball.pos.z, -pt->half_wid + 1.0f, pt->half_wid - 1.0f)};
+    }
+    dead_ball(m, RESTART_FREE_KICK, t, spot);
+    m->restart_foul = 1;
+    m->restart_penalty = pen;
+}
+
 static void resolve_slides(match *m) {
     ball_t *b = &m->ball;
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         player *p = &m->pl[i];
         if (p->slide <= 0.0f || i == b->carrier) continue;
         vector poke = {p->slide_dir.x * SLIDE_SPEED * 0.8f, 1.2f, p->slide_dir.z * SLIDE_SPEED * 0.8f};
-        float d_ball = vector_magnitude(vector_sub(b->pos, p->pos));
-        int on_ball = d_ball < p->radius + BALL_RADIUS + SLIDE_REACH;
         if (b->state == BALL_FREE) {
             /* Only push it on if it isn't already running away from us. */
-            if (on_ball && vector_dot(b->vel, p->slide_dir) < SLIDE_SPEED * 0.8f - 0.5f)
+            if ((slide_touch(p->pos, p->slide_dir, p->radius, b->pos, p->pos, -1e3f) & 1) &&
+                vector_dot(b->vel, p->slide_dir) < SLIDE_SPEED * 0.8f - 0.5f) {
                 knock_loose(m, i, poke);
+                p->slide_won = 1;
+            }
             continue;
         }
         const player *c = &m->pl[b->carrier];
         if (c->role == ROLE_GK && match_in_own_box(m, c->team, c->pos)) continue;
-        float d_body = flat_len(vector_sub(c->pos, p->pos));
-        if (on_ball || d_body < p->radius + c->radius + 0.02f) {
-            /* Clipping the carrier's sphere sends the ball off along the slide,
-             * with some of the carrier's run in it. */
+        int hit = slide_touch(p->pos, p->slide_dir, p->radius, b->pos, c->pos, c->radius);
+        if (hit & 1) {
+            /* Got the ball first: it goes off along the slide, with some of
+             * the carrier's run in it. */
             poke = vector_add(poke, vector_scale(flat(c->vel), 0.3f));
             knock_loose(m, i, poke);
+            p->slide_won = 1;
+        } else if (hit & 2) {
+            if (c->team != p->team && !p->slide_won && !m->cfg.practice) {
+                foul(m, i, b->carrier);
+                return;
+            }
+            knock_loose(m, i, vector_add(poke, vector_scale(flat(c->vel), 0.3f)));
         }
     }
+}
+
+slide_outcome match_slide_predict(const match *m, int pid, vector dir) {
+    const ball_t *b = &m->ball;
+    if (b->state == BALL_FREE || b->carrier < 0) return SLIDE_MISSES;
+    const player *p = &m->pl[pid], *c = &m->pl[b->carrier];
+    if (c->team == p->team) return SLIDE_MISSES;
+    float l = flat_len(dir);
+    if (l < 1e-4f) return SLIDE_MISSES;
+    vector d = vector_scale(flat(dir), 1.0f / l);
+    vector s = p->pos, cp = c->pos, off = vector_sub(b->pos, c->pos), cv = flat(c->vel);
+    for (float t = 0.0f; t < SLIDE_TIME; t += SIM_DT) {
+        float k = 0.45f + 0.55f * (1.0f - t / SLIDE_TIME);
+        s = vector_add(s, vector_scale(d, SLIDE_SPEED * k * SIM_DT));
+        cp = vector_add(cp, vector_scale(cv, SIM_DT));
+        int hit = slide_touch(s, d, p->radius, vector_add(cp, off), cp, c->radius);
+        if (hit & 1) return SLIDE_WINS;
+        if (hit & 2) return SLIDE_FOULS;
+    }
+    return SLIDE_MISSES;
 }
 
 /* ----------------------------------------------------------- Human side */
@@ -1086,13 +1174,12 @@ static void dead_ball(match *m, restart_kind kind, int team, vector spot) {
     m->restart_team = team;
     m->restart_spot = spot;
     m->restart_taker = -1;
-    m->restart_offside = kind == RESTART_FREE_KICK;
+    m->restart_offside = m->restart_foul = m->restart_penalty = 0;
     m->offside_mask = 0;
     m->offside_team = -1;
     if (kind == RESTART_THROW_IN) m->stats.throw_ins++;
     else if (kind == RESTART_CORNER) m->stats.corners++;
     else if (kind == RESTART_GOAL_KICK) m->stats.goal_kicks++;
-    else m->stats.offsides++;
     m->phase = PHASE_OUT;
     m->phase_time = 0.0f;
 }
@@ -1154,6 +1241,15 @@ static void keep_back(match *m) {
     vector c = m->restart_spot;
     float keep = m->restart == RESTART_CORNER || m->restart == RESTART_FREE_KICK
                      ? clampf(m->p.circle_r, 5.0f, 9.15f) : THROW_KEEP_AWAY;
+    if (m->restart_penalty) {
+        /* Everyone out of the box but the taker and the defending keeper. */
+        for (int i = 0; i < 2 * m->n_per_team; i++) {
+            player *p = &m->pl[i];
+            if (p->absent || i == m->restart_taker || (p->team == t && p->index == 0)) continue;
+            if (match_in_own_box(m, t, p->pos))
+                p->pos.x = -team_dir(t) * m->p.half_len + team_dir(t) * (m->p.box_depth + p->radius);
+        }
+    }
     for (int i = 0; i < m->n_per_team; i++) {
         player *p = match_player(m, t, i);
         if (p->absent) continue;
@@ -1192,6 +1288,8 @@ static int check_offside(match *m) {
     vector spot = {clampf(at.x, -p->half_len + 1.0f, p->half_len - 1.0f), BALL_RADIUS,
                    clampf(at.z, -p->half_wid + 1.0f, p->half_wid - 1.0f)};
     dead_ball(m, RESTART_FREE_KICK, 1 - m->pl[who].team, spot);
+    m->restart_offside = 1;
+    m->stats.offsides++;
     return 1;
 }
 
@@ -1271,7 +1369,7 @@ void match_tick(match *m, const match_input *in) {
         }
         break;
     case PHASE_OUT:
-        if (m->phase_time >= OUT_TIME) setup_restart(m);
+        if (m->phase_time >= (m->restart_foul ? FOUL_TIME : OUT_TIME)) setup_restart(m);
         break;
     case PHASE_RESTART:
         break;

@@ -37,4 +37,13 @@ figure_kit figure_kit_add(scene *s, const country *c);
 void figure_add(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
                 float x, float z, float heading);
 
+/* Fouled: the spheres burst apart along `dir` (xz, unit), bounce and roll
+ * on the grass, then fly back together into `p`, done by
+ * FIGURE_SCATTER_TIME. `t` is seconds since the foul. Worked out from t
+ * alone (each sphere's flight is re-run from the start, seeded by `seed`),
+ * so a replay scatters exactly the same way. */
+#define FIGURE_SCATTER_TIME 1.6f
+void figure_add_scattered(scene *s, const figure_pose *p, const figure_kit *kit, int chest_material,
+                          float x, float z, float heading, float t, vector dir, unsigned seed);
+
 #endif
