@@ -59,6 +59,24 @@
 
 typedef enum { ROLE_GK, ROLE_DEF, ROLE_MID, ROLE_FWD } player_role;
 
+/* What a player's body is doing. Exactly one at a time; match.c changes
+ * it only through set_state, and movement (move_players) and the figures
+ * (anim.c) both switch on it. */
+typedef enum {
+    PS_RUN,          /* on its feet: steers, sprints, controls the ball */
+    PS_SLIDE,        /* slide tackle: committed lunge along slide_dir (timed) */
+    PS_AIRBORNE,     /* keeper dive: a ballistic arc (vel.y) until it lands */
+    PS_LYING,        /* on the grass after a dive (timed) */
+    PS_DOWN,         /* fouled: on the grass (timed) */
+    PS_KICK,         /* winding up a kick in open play: steering locked,
+                        slowing; the ball leaves when the backswing (timed)
+                        is done and it has swung round to the kick angle */
+} player_state;
+
+/* Backswing before a kick of `power` (0 a tap .. 1 a full-power shot):
+ * the harder the kick, the longer it shows (and can be blocked). */
+static inline float match_backswing(float power) { return 0.04f + 0.16f * power; }
+
 /* One-off moves the sphere figures animate (anim.c). A dive is to the
  * keeper's left or right (right = the +z side when facing +x). */
 typedef enum { ACT_NONE, ACT_KICK, ACT_THROW, ACT_SLIDE, ACT_DIVE_L, ACT_DIVE_R, ACT_FOULED } player_action;
@@ -83,23 +101,21 @@ typedef struct {
     float       want_speed;     /* 0..1 of max speed */
     int         sprint;
 
-    /* Slide tackle: a short committed lunge, then a slow recovery. */
-    float       slide;          /* seconds of lunge left */
-    float       slide_recover;  /* seconds of sluggishness left */
+    player_state state;
+    float       state_left;     /* seconds left in a timed state */
+    float       kick_power;     /* PS_KICK: 0..1, from the kick's speed */
+
+    /* Slide tackle (PS_SLIDE), then a slow recovery on its feet. */
+    float       sluggish;       /* seconds of post-slide sluggishness left */
     float       slide_cooldown; /* seconds until the next slide */
     vector      slide_dir;
     int         slide_won;      /* this slide has touched the ball */
 
-    /* Fouled (slid into before the ball): on the grass for a moment. */
-    float       down;           /* seconds left */
+    /* Fouled (PS_DOWN, slid into before the ball). */
     vector      hit_dir;        /* which way it was knocked (xz, unit) */
     vector      hit_at;         /* where it was standing then */
     float       hit_facing;     /*   and which way it faced */
 
-    /* Keeper dive: in the air on a ballistic arc (vel.y), then down on
-     * the grass for a moment. */
-    int         airborne;
-    float       dive_recover;   /* seconds left getting up */
 
     /* Animation inputs for the sphere figures (anim.c), kept in the match
      * so replays (copies of it) animate exactly like the live game. */

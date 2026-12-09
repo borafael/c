@@ -1,6 +1,6 @@
 # soccer — resume context
 
-**Status:** a working prototype in `apps/soccer/` (rules, AI, replays, night mode, shadows, sphere-skeleton figures, fouls with free kicks and penalties). `README.md` here is the backlog of what comes next, written down on 2026-12-09. Done since: #6 (replay follow camera) and the first part of #7 (a "B REPLAY" prompt at dead balls; no moment scoring yet).
+**Status:** a working prototype in `apps/soccer/` (rules, AI, replays, night mode, shadows, sphere-skeleton figures, fouls with free kicks and penalties). `README.md` here is the backlog of what comes next, written down on 2026-12-09. Done since: #6 (replay follow camera), the first part of #7 (a "B REPLAY" prompt at dead balls; no moment scoring yet), explicit player states, and #3 (`PS_KICK` backswing).
 
 ## Suggested order
 
@@ -28,10 +28,14 @@ See each item in `README.md`. The main ones:
 - **Replays of good moments:** offered with a prompt, or auto-played for the very best?
 - **Referee:** does the ball collide with them? Cards?
 
+## Player states
+
+Since 2026-12-09 each player has one explicit `player_state` (`PS_RUN`, `PS_SLIDE`, `PS_AIRBORNE`, `PS_LYING`, `PS_DOWN`, `PS_KICK`; `match.h`). It changes only through `set_state` in `match.c`. `move_players` and `anim_pose` both switch on it. Post-slide sluggishness and the slide cooldown stay separate timers, because they modify `PS_RUN` rather than being states. New body states (a header jump, a celebration slide) go in as new enum values plus a case in each switch.
+
 ## Known quirk
 
 At a goal kick, an AI rival who walks into the box gets pushed back out every few frames (`keep_back`), so you see it pop about 0.6 m at a time. It's visible live. Play replays start after the restart, so they don't show it.
 
 ## Next concrete step
 
-#3: a backswing timer after K is released, `0.06 + 0.25 × charge` seconds before the ball leaves, with the figure's leg drawn back in proportion.
+#5 + #4: one data file per country (kit colours and pattern, squad names, numbers, positions). Kits replace the flag texture; the controlled player's name goes in the HUD.

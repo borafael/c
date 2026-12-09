@@ -55,7 +55,7 @@ static const figure_pose DIVE_POSE = {
     .splay = {14, 14}, .roll = 80,
 };
 #define DIVE_TIP    0.12f      /* s to tip over after take-off */
-#define DIVE_GETUP  0.25f      /* the last s of dive_recover: getting up */
+#define DIVE_GETUP  0.25f      /* the last s of PS_LYING: getting up */
 
 /* Held poses. */
 static const figure_pose WINDUP_POSE = {     /* right leg drawn back */
@@ -146,29 +146,34 @@ static void upper_body(figure_pose *p, const figure_pose *from, float w) {
 
 figure_pose anim_pose(const match *m, int pid) {
     const player *p = &m->pl[pid];
-    figure_pose pose = run_cycle(p->stride, p->airborne ? 0.0f : p->gait);
+    figure_pose pose = run_cycle(p->stride, p->state == PS_AIRBORNE ? 0.0f : p->gait);
     figure_pose c;
     float w;
 
-    /* Keeper dive: tip over in the air, lie a moment, get up. */
-    if (p->action == ACT_DIVE_L || p->action == ACT_DIVE_R) {
-        figure_pose dive = p->action == ACT_DIVE_R ? DIVE_POSE : mirror(DIVE_POSE);
-        if (p->airborne) {
-            dive.roll *= smooth(p->action_t / DIVE_TIP);
-            dive.lift = p->pos.y - p->radius;
-            return dive;
-        }
-        if (p->dive_recover > 0.0f) {
-            dive.roll *= 1.1f;   /* flat on the grass */
-            return figure_pose_lerp(&pose, &dive, smooth(p->dive_recover / DIVE_GETUP));
-        }
+    /* The body's state first. */
+    figure_pose dive = p->action == ACT_DIVE_R ? DIVE_POSE : mirror(DIVE_POSE);
+    switch (p->state) {
+    case PS_AIRBORNE:   /* keeper dive: tip over in the air */
+        dive.roll *= smooth(p->action_t / DIVE_TIP);
+        dive.lift = p->pos.y - p->radius;
+        return dive;
+    case PS_LYING:      /* flat on the grass, getting up at the end */
+        dive.roll *= 1.1f;
+        return figure_pose_lerp(&pose, &dive, smooth(p->state_left / DIVE_GETUP));
+    case PS_SLIDE:
+        return figure_pose_lerp(&pose, &SLIDE_POSE, smooth(p->action_t / 0.08f));
+    case PS_KICK: {     /* the leg drawn back, further for a harder kick */
+        float go = 1.0f - p->state_left / match_backswing(p->kick_power);
+        return figure_pose_lerp(&pose, &WINDUP_POSE, (0.4f + 0.6f * p->kick_power) * smooth(go * 1.6f));
+    }
+    case PS_DOWN:       /* in pieces: render.c draws it with anim_scatter */
+    case PS_RUN:
+        break;
     }
 
-    if (p->action == ACT_SLIDE) {
-        w = p->slide > 0.0f ? smooth(p->action_t / 0.08f)
-                            : 1.0f - smooth((p->action_t - SLIDE_TIME) / SLIDE_GETUP);
-        if (w > 0.0f) return figure_pose_lerp(&pose, &SLIDE_POSE, w);
-    }
+    /* Back on its feet after a slide: easing up out of the slide pose. */
+    if (p->action == ACT_SLIDE && (w = 1.0f - smooth((p->action_t - SLIDE_TIME) / SLIDE_GETUP)) > 0.0f)
+        return figure_pose_lerp(&pose, &SLIDE_POSE, w);
 
     /* Goal: the scorers celebrate, arms up and hopping; the others sag. */
     if (m->phase == PHASE_GOAL) {
@@ -196,7 +201,6 @@ figure_pose anim_pose(const match *m, int pid) {
 
     const ball_t *b = &m->ball;
     if (b->carrier == pid) {
-        if (b->state == BALL_WINDUP) return WINDUP_POSE;
         /* A keeper with the ball in its hands holds it to the chest. */
         if (p->role == ROLE_GK && match_in_own_box(m, p->team, p->pos)) {
             figure_pose hold = pose;

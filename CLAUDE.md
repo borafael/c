@@ -221,7 +221,14 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   keeper hold, goal celebration), so replays animate
 │   │                     #   too. Spheres-only mode needs neither file beyond
 │   │                     #   the hooks in match.c / render.c. ~2.6x CPU frame
-│   │                     #   time. Files: main.c
+│   │                     #   time. Players have one explicit player_state
+│   │                     #   (PS_RUN / SLIDE / AIRBORNE / LYING / DOWN / KICK,
+│   │                     #   set only via set_state); move_players and anim_pose
+│   │                     #   switch on it. PS_KICK: an open-play kick winds up
+│   │                     #   for match_backswing(power) (power from the kick's
+│   │                     #   speed: tap 0.04 s .. full shot 0.2 s), steering
+│   │                     #   locked and slowing, leg drawn back; robbable until
+│   │                     #   the ball leaves. Restarts kick at once. Files: main.c
 │   │                     #   (flags, headless) -> app.c (window, screens, input);
 │   │                     #   match.c (rules, possession, kicks), ai.c, render.c
 │   │                     #   (scene, camera, HUD), ui.c (menu contents: title over

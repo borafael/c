@@ -26,6 +26,9 @@
                                   * turns, so a sharp turn exposes it */
 #define DRIBBLE_PUSH     0.30f   /* m the ball runs ahead between touches */
 #define DRIBBLE_STRIDE   1.8f    /* m run per touch */
+#define KICK_TAP_SPEED   12.0f   /* m/s: a kick this soft has the shortest backswing */
+#define KICK_FULL_SPEED  34.0f   /*   and this hard the longest (a full shot) */
+#define KICK_BRAKE       3.0f    /* 1/s the kicker slows while winding up */
 #define WINDUP_REVS      5.0f    /* while swinging round to kick */
 #define ORBIT_GAP        0.08f
 
@@ -322,6 +325,13 @@ static void sync_player_bodies(match *m) {
 static void give_ball(match *m, int pid);
 static void orient_facing(vector rot[3], float yaw);
 
+/* The one place a player's state changes. `left`: seconds for a timed
+ * state (PS_SLIDE, PS_LYING, PS_DOWN); ignored otherwise. */
+static void set_state(player *p, player_state s, float left) {
+    p->state = s;
+    p->state_left = left;
+}
+
 static void setup_kickoff(match *m) {
     for (int t = 0; t < 2; t++) {
         for (int i = 0; i < m->n_per_team; i++) {
@@ -337,11 +347,9 @@ static void setup_kickoff(match *m) {
             p->no_capture = 0.0f;
             p->want_dir = (vector){0, 0, 0};
             p->want_speed = 0.0f;
-            p->slide = p->slide_recover = p->slide_cooldown = 0.0f;
-            p->airborne = 0;
-            p->dive_recover = 0.0f;
+            set_state(p, PS_RUN, 0.0f);
+            p->sluggish = p->slide_cooldown = 0.0f;
             p->action = ACT_NONE;
-            p->down = 0.0f;
             orient_facing(p->rot, p->facing);   /* flags face the rival half */
         }
     }
@@ -451,6 +459,7 @@ static void release_ball(match *m) {
     ball_t *b = &m->ball;
     player *p = &m->pl[b->carrier];
     p->no_capture = KICK_NO_CAPTURE;
+    if (p->state == PS_KICK) set_state(p, PS_RUN, 0.0f);
     p->action = m->phase == PHASE_RESTART && m->restart == RESTART_THROW_IN ? ACT_THROW : ACT_KICK;
     p->action_t = 0.0f;
     b->last_touch = b->carrier;
@@ -510,6 +519,8 @@ int match_kick(match *m, int pid, vector dir, float speed, float loft) {
         return 1;
     }
     b->state = BALL_WINDUP;
+    p->kick_power = clampf((speed - KICK_TAP_SPEED) / (KICK_FULL_SPEED - KICK_TAP_SPEED), 0.0f, 1.0f);
+    set_state(p, PS_KICK, match_backswing(p->kick_power));
     return 1;
 }
 
@@ -626,48 +637,63 @@ static void move_players(match *m, float dt, int frozen) {
         if (p->absent) continue;
         if (p->no_capture > 0.0f) p->no_capture -= dt;
         p->action_t += dt;
-        if (p->down > 0.0f) p->down -= dt;
+        /* Being down counts even through a dead ball. */
+        if (p->state == PS_DOWN && (p->state_left -= dt) <= 0.0f) set_state(p, PS_RUN, 0.0f);
         if (p->slide_cooldown > 0.0f) p->slide_cooldown -= dt;
         /* The restart taker stays on the spot until the ball is played. */
         if (frozen || (m->phase == PHASE_RESTART && i == m->restart_taker)) {
             p->vel = (vector){0, 0, 0};
             continue;
         }
-        if (p->airborne) {
+        switch (p->state) {
+        case PS_AIRBORNE:
             /* Diving: no steering until back on the ground. */
             p->vel.y -= GRAVITY * dt;
             p->pos = vector_add(p->pos, vector_scale(p->vel, dt));
             if (p->pos.y <= p->radius) {
                 p->pos.y = p->radius;
                 p->vel = (vector){0, 0, 0};
-                p->airborne = 0;
-                p->dive_recover = DIVE_RECOVER;
+                set_state(p, PS_LYING, DIVE_RECOVER);
             }
             continue;
-        }
-        if (p->dive_recover > 0.0f) {
-            p->dive_recover -= dt;
+        case PS_LYING:
+            if ((p->state_left -= dt) <= 0.0f) set_state(p, PS_RUN, 0.0f);
             p->vel = (vector){0, 0, 0};
             continue;
-        }
-        if (p->down > 0.0f) {
+        case PS_DOWN:
             p->vel = (vector){0, 0, 0};
             continue;
-        }
-        if (p->slide > 0.0f) {
+        case PS_SLIDE: {
             /* Committed: no steering, speed bleeding off toward the end. */
-            p->slide -= dt;
-            float k = 0.45f + 0.55f * fmaxf(p->slide, 0.0f) / SLIDE_TIME;
+            p->state_left -= dt;
+            float k = 0.45f + 0.55f * fmaxf(p->state_left, 0.0f) / SLIDE_TIME;
             p->vel = vector_scale(p->slide_dir, SLIDE_SPEED * k);
-            if (p->slide <= 0.0f) p->slide_recover = SLIDE_RECOVER;
+            if (p->state_left <= 0.0f) {
+                set_state(p, PS_RUN, 0.0f);
+                p->sluggish = SLIDE_RECOVER;
+            }
             p->pos = vector_add(p->pos, vector_scale(p->vel, dt));
             continue;
+        }
+        case PS_KICK:
+            /* Planted for the kick: no steering, slowing down. Lost the
+             * ball meanwhile (robbed, knocked away): back to running. */
+            if (m->ball.carrier == i && m->ball.state == BALL_WINDUP) {
+                p->state_left -= dt;
+                p->vel = vector_scale(flat(p->vel), expf(-dt * KICK_BRAKE));
+                p->pos = vector_add(p->pos, vector_scale(p->vel, dt));
+                continue;
+            }
+            set_state(p, PS_RUN, 0.0f);
+            break;
+        case PS_RUN:
+            break;
         }
         float vmax = p->role == ROLE_GK ? KEEPER_SPEED : PLAYER_SPEED;
         if (m->ball.carrier == i) vmax *= CARRIER_FACTOR;
         if (p->sprint) vmax *= SPRINT_FACTOR;
-        if (p->slide_recover > 0.0f) {
-            p->slide_recover -= dt;
+        if (p->sluggish > 0.0f) {
+            p->sluggish -= dt;
             vmax *= SLIDE_SLUGGISH;
         }
         vector want = vector_scale(flat(p->want_dir), vmax * clampf(p->want_speed, 0.0f, 1.0f));
@@ -706,9 +732,9 @@ static void move_players(match *m, float dt, int frozen) {
         p->pos.x = clampf(p->pos.x, -lx, lx);
         p->pos.z = clampf(p->pos.z, -lz, lz);
         physics_world_push_out_boxes(m->world, &p->pos, p->radius);
-        if (!p->airborne) p->pos.y = p->radius;
+        if (p->state != PS_AIRBORNE) p->pos.y = p->radius;
         orient_spin(p->rot, roll_spin(p->vel, p->radius), dt);
-        if (!p->airborne && p->slide <= 0.0f) {
+        if (p->state != PS_AIRBORNE && p->state != PS_SLIDE) {
             /* The run cycle follows a smoothed speed, so steering jitter
              * doesn't twitch the stride. */
             float v = flat_len(p->vel);
@@ -760,8 +786,10 @@ static void update_held(match *m, float dt) {
         while (d < -(float)M_PI) d += 2.0f * (float)M_PI;
         float step = 2.0f * (float)M_PI * WINDUP_REVS * dt;
         if (fabsf(d) <= step) {
+            /* Round at the kick angle: struck once the backswing is done. */
             b->orbit_angle = b->kick_angle;
             b->pos = orbit_pos(c, b->orbit_angle);
+            if (c->state == PS_KICK && c->state_left > 0.0f) return;
             b->vel = b->kick_vel;
             release_ball(m);
             return;
@@ -785,7 +813,7 @@ static void update_held(match *m, float dt) {
             b->pos.y = THROW_HEIGHT;
         }
     }
-    if (c->airborne) b->pos.y = c->pos.y;           /* caught mid-dive */
+    if (c->state == PS_AIRBORNE) b->pos.y = c->pos.y;   /* caught mid-dive */
     b->vel = vector_scale(vector_sub(b->pos, prev), 1.0f / dt);
 
     /* Anyone else touching the carried ball takes it: rivals and, yes,
@@ -794,7 +822,7 @@ static void update_held(match *m, float dt) {
     int best = -1;
     float best_d = 1e9f;
     for (int i = 0; i < 2 * m->n_per_team; i++) {
-        if (i == b->carrier || m->pl[i].absent || m->pl[i].no_capture > 0.0f || m->pl[i].slide > 0.0f) continue;
+        if (i == b->carrier || m->pl[i].absent || m->pl[i].no_capture > 0.0f || m->pl[i].state == PS_SLIDE) continue;
         float d = vector_magnitude(vector_sub(m->pl[i].pos, b->pos));
         float reach = m->pl[i].radius + BALL_RADIUS + 0.04f;
         if (d < reach && d < best_d) { best = i; best_d = d; }
@@ -821,7 +849,7 @@ static void update_free(match *m, float dt) {
     float best_d = 1e9f;
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         player *p = &m->pl[i];
-        if (p->absent || p->no_capture > 0.0f || p->slide > 0.0f) continue;   /* sliders poke, see resolve_slides */
+        if (p->absent || p->no_capture > 0.0f || p->state == PS_SLIDE) continue;   /* sliders poke, see resolve_slides */
         int hands = p->role == ROLE_GK && match_in_own_box(m, p->team, b->pos);
         float reach = p->radius + BALL_RADIUS + CAPTURE_MARGIN + (hands ? KEEPER_HANDS : 0.0f);
         float d = vector_magnitude(vector_sub(b->pos, p->pos));
@@ -868,12 +896,12 @@ static void update_free(match *m, float dt) {
 int match_slide(match *m, int pid, vector dir) {
     player *p = &m->pl[pid];
     if (m->phase != PHASE_PLAY || m->ball.carrier == pid) return 0;
-    if (p->slide > 0.0f || p->slide_recover > 0.0f || p->slide_cooldown > 0.0f) return 0;
+    if (p->state != PS_RUN || p->sluggish > 0.0f || p->slide_cooldown > 0.0f) return 0;
     dir = flat(dir);
     float l = flat_len(dir);
     if (l < 1e-4f) dir = (vector){cosf(p->facing), 0, sinf(p->facing)};
     else dir = vector_scale(dir, 1.0f / l);
-    p->slide = SLIDE_TIME;
+    set_state(p, PS_SLIDE, SLIDE_TIME);
     p->slide_cooldown = SLIDE_TIME + SLIDE_RECOVER + SLIDE_COOLDOWN;
     p->slide_dir = dir;
     p->facing = atan2f(dir.z, dir.x);
@@ -928,7 +956,8 @@ static void dead_ball(match *m, restart_kind kind, int team, vector spot);
 static void foul(match *m, int by, int victim) {
     player *v = &m->pl[victim];
     const player *f = &m->pl[by];
-    v->down = v->no_capture = FOUL_DOWN;
+    set_state(v, PS_DOWN, FOUL_DOWN);
+    v->no_capture = FOUL_DOWN;
     v->hit_dir = f->slide_dir;
     v->hit_at = v->pos;
     v->hit_facing = v->facing;
@@ -955,7 +984,7 @@ static void resolve_slides(match *m) {
     ball_t *b = &m->ball;
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         player *p = &m->pl[i];
-        if (p->slide <= 0.0f || i == b->carrier) continue;
+        if (p->state != PS_SLIDE || i == b->carrier) continue;
         vector poke = {p->slide_dir.x * SLIDE_SPEED * 0.8f, 1.2f, p->slide_dir.z * SLIDE_SPEED * 0.8f};
         if (b->state == BALL_FREE) {
             /* Only push it on if it isn't already running away from us. */
@@ -1033,7 +1062,7 @@ static void apply_human(match *m, int team, const match_input *in, float dt) {
      * otherwise do it nearly every time). Events wait until it's over and
      * still only switch if they still apply. */
     const player *cur = &m->pl[match_pid(m, team, tm->active)];
-    int committed = cur->slide > 0.0f || cur->slide_recover > 0.0f;
+    int committed = cur->state == PS_SLIDE || cur->sluggish > 0.0f;
     if (in->switch_player) {
         int n = nearest_to_ball(m, team, allow_gk);
         if (n >= 0) tm->active = n;
@@ -1223,7 +1252,8 @@ static void setup_restart(match *m) {
     k->vel = (vector){0, 0, 0};
     k->facing = face;
     orient_facing(k->rot, face);
-    k->slide = k->slide_recover = 0.0f;
+    if (k->state == PS_SLIDE) set_state(k, PS_RUN, 0.0f);
+    k->sluggish = 0.0f;
     k->no_capture = 0.0f;
     sync_player_bodies(m);
 
@@ -1314,7 +1344,7 @@ static int ball_in_goal(const match *m, int *scoring_team) {
 static void keeper_reflex(match *m, int team) {
     player *k = match_player(m, team, 0);
     const ball_t *b = &m->ball;
-    if (k->absent || k->airborne || k->dive_recover > 0.0f || k->slide > 0.0f) return;
+    if (k->absent || k->state != PS_RUN) return;
     if (b->state != BALL_FREE || m->kick_age < KEEPER_REACT) return;
     float d = team_dir(team), gx = -d * m->p.half_len;
     if (b->vel.x * d > -5.0f || !match_in_own_box(m, team, k->pos)) return;   /* not coming at us */
@@ -1336,7 +1366,7 @@ static void keeper_reflex(match *m, int team) {
     float vz = clampf((c.z - k->pos.z) / t, -DIVE_SPEED, DIVE_SPEED);
     float vy = clampf((c.y - k->pos.y + 0.5f * GRAVITY * t * t) / t, DIVE_MIN_UP, JUMP_SPEED);
     k->vel = (vector){0.0f, vy, vz};
-    k->airborne = 1;
+    set_state(k, PS_AIRBORNE, 0.0f);
     k->facing = atan2f(-b->vel.z, -b->vel.x);       /* face the shot */
     k->action = vz * cosf(k->facing) >= 0.0f ? ACT_DIVE_R : ACT_DIVE_L;
     k->action_t = 0.0f;
