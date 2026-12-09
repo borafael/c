@@ -1,6 +1,7 @@
 #include "match.h"
 #include "physics.h"
 #include "anim.h"
+#include "roster.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -171,6 +172,21 @@ static void assign_formation(match *m, int team) {
     }
 }
 
+/* Who plays: keeper first, then each formation slot by position. */
+static void pick_squad(match *m, int team) {
+    _Static_assert((int)POS_GK == (int)ROLE_GK && (int)POS_FWD == (int)ROLE_FWD, "roster_pos follows player_role");
+    roster_pos want[TEAM_MAX];
+    int got[TEAM_MAX];
+    for (int i = 0; i < m->n_per_team; i++) want[i] = (roster_pos)match_player(m, team, i)->role;
+    const squad *sq = roster_get(m->team[team].country);
+    roster_pick(sq, want, m->n_per_team, got);
+    for (int i = 0; i < m->n_per_team; i++) {
+        player *p = match_player(m, team, i);
+        p->squad = got[i];
+        p->number = sq->p[got[i]].number;
+    }
+}
+
 /* Team-frame slot -> world, squeezed into the own half for kickoffs. */
 static vector kickoff_spot(const match *m, const player *p) {
     float d = team_dir(p->team);
@@ -298,6 +314,7 @@ match *match_create(const match_config *cfg) {
             if (p->absent) physics_world_set_enabled(m->world, p->body, 0);
         }
         assign_formation(m, t);
+        pick_squad(m, t);
     }
     physics_body_desc bd = {
         .type = PHYSICS_DYNAMIC, .position = {0, BALL_RADIUS, 0},
@@ -384,6 +401,7 @@ void match_restart(match *m) {
     m->clock = 0.0f;
     m->kickoff_team = 0;
     m->last_scorer_team = -1;
+    m->last_scorer = -1;
     memset(&m->stats, 0, sizeof m->stats);
     for (int t = 0; t < 2; t++) m->team[t].active = m->n_per_team - 1;
     setup_kickoff(m);
@@ -1492,6 +1510,7 @@ void match_tick(match *m, const match_input *in) {
         }
         m->team[scorer].score++;
         m->last_scorer_team = scorer;
+        m->last_scorer = b->last_touch;
         m->phase = PHASE_GOAL;
         m->phase_time = 0.0f;
     } else if (ball_out(m)) {

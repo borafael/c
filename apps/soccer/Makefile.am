@@ -8,7 +8,8 @@ soccer_SOURCES = main.c \
                  texgen.c texgen.h \
                  flags.c flags.h flag_images.c flag_images.h \
                  hud.c hud.h \
-                 figure.c figure.h anim.c anim.h
+                 figure.c figure.h anim.c anim.h \
+                 kit.c kit.h roster.c roster.h
 
 soccer_CPPFLAGS = -I$(top_srcdir)/libs/math \
                   -I$(top_srcdir)/libs/scene \
@@ -23,3 +24,4 @@ soccer_LDADD = $(top_builddir)/libs/raytrace/libraytrace.la \
                $(top_builddir)/libs/thread/libthread.la \
                -lm -lpthread $(SDL2_LIBS) $(GL_LIBS)
 EXTRA_DIST = tools/gen_flags.sh
+dist_noinst_DATA = rosters/README.txt

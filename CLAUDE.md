@@ -213,7 +213,23 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   shadows that's 4 shadow rays per point (~3.8x the
 │   │                     #   CPU frame time, fine on a GPU). --figures / F:
 │   │                     #   players drawn as 15-sphere "vector man" skeletons
-│   │                     #   (purely visual; collision stays one sphere).
+│   │                     #   (purely visual; collision stays one sphere),
+│   │                     #   wearing kits (kit.c: home / away per country,
+│   │                     #   pattern plain / stripes / hoops / sash / halves /
+│   │                     #   checks / band; away when the shirts clash by a
+│   │                     #   redmean colour distance; keepers a contrasting
+│   │                     #   plain kit; chest texture baked per player with
+│   │                     #   the shirt number on the back, tex_kit_sphere).
+│   │                     #   Plain spheres keep the flag. Squads (roster.c):
+│   │                     #   11 fictional players per country from name pools
+│   │                     #   by language, seeded by the code; rosters/CODE.txt
+│   │                     #   overrides (number, GK/DEF/MID/FWD, "name", spd /
+│   │                     #   sta / str, unused until stats; format in
+│   │                     #   rosters/README.txt), searched next to the exe,
+│   │                     #   ./rosters, --rosters DIR; --dump-roster CODE.
+│   │                     #   player.squad / number picked at match_create;
+│   │                     #   HUD: your player and the carrier by name, the
+│   │                     #   scorer under GOAL.
 │   │                     #   figure.c: proportions + kit + pose -> spheres;
 │   │                     #   anim.c: pose from match state only (run cycle on
 │   │                     #   player.stride, swing sized by player.gait (smoothed

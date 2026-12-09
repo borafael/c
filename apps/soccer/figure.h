@@ -2,7 +2,7 @@
 #define SOCCER_FIGURE_H
 
 #include "scene.h"
-#include "flags.h"
+#include "kit.h"
 
 /* Sphere-skeleton players ("vector man" look): 15 loose spheres per
  * player, drawn instead of the single flag sphere when figures are on
@@ -25,12 +25,13 @@ typedef struct {
 
 figure_pose figure_pose_lerp(const figure_pose *a, const figure_pose *b, float t);
 
-/* Material ids for one team's kit, added to the scene for this frame.
- * The chest wears the flag: its material is per player (the flag faces
- * where the player faces), so it is passed to figure_add separately. */
-typedef struct { int head, shirt, shorts, hands, boots; } figure_kit;
+/* Material ids for one kit, added to the scene for this frame. Sleeves
+ * are the shoulders and elbows, socks the knees. The chest wears the
+ * shirt's pattern and number: its texture is per player (and turns with
+ * the player), so its material is passed to figure_add separately. */
+typedef struct { int head, sleeve[2], shorts, socks, hands, boots; } figure_kit;
 
-figure_kit figure_kit_add(scene *s, const country *c);
+figure_kit figure_kit_add(scene *s, const kit *k, int keeper);
 
 /* The player's spheres, feet on the grass (or `lift` above it) at (x, z),
  * facing `heading` (yaw, radians; 0 = +x). */

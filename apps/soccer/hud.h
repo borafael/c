@@ -12,6 +12,8 @@ typedef struct {
     int w, h;
 } hud_target;
 
+/* The 5x7 bitmap of c (7 rows, bit 4 = leftmost column), NULL if none. */
+const uint8_t *hud_glyph(char c);
 int  hud_text_width(const char *s, int scale);
 void hud_text(hud_target t, int x, int y, const char *s, int scale, uint32_t argb);
 void hud_text_center(hud_target t, int cy, const char *s, int scale, uint32_t argb);

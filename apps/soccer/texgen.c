@@ -1,7 +1,9 @@
 #include "texgen.h"
+#include "hud.h"
 
 #include <math.h>
 #include <string.h>
+#include <stdio.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -87,6 +89,47 @@ void tex_rotated(uint32_t *out, const uint32_t *body, const vector axes[3]) {
         if (iy >= SPHERE_TEX_H) iy = SPHERE_TEX_H - 1;
         out[i] = body[iy * SPHERE_TEX_W + ix];
     }
+}
+
+/* ------------------------------------------------------------ Kit shirt */
+
+void tex_kit_sphere(uint32_t *out, const kit *k, int number) {
+    if (!texel_dir_ready) texel_dir_init();
+    for (int i = 0; i < SPHERE_TEX_W * SPHERE_TEX_H; i++)
+        out[i] = argb(kit_shirt_at(k, texel_dir[i]));
+    if (number < 1 || number > 99) return;
+
+    /* The number, centred on the back (u = 0, wrapping) a little above
+     * the middle, glyphs doubled: 10 x 14 texels a digit. A patterned
+     * shirt gets an outline so it still reads on the stripes. */
+    char digits[3];
+    snprintf(digits, sizeof digits, "%d", number);
+    int nd = (int)strlen(digits);
+    const int S = 2, GW = 5 * S, GH = 7 * S, GAP = 2;
+    int width = nd * GW + (nd - 1) * GAP;
+    int x0 = -width / 2, y0 = SPHERE_TEX_H * 30 / 100;
+    uint8_t ink[SPHERE_TEX_H][SPHERE_TEX_W];
+    memset(ink, 0, sizeof ink);
+    for (int d = 0; d < nd; d++) {
+        const uint8_t *g = hud_glyph(digits[d]);
+        for (int gy = 0; gy < GH; gy++)
+            for (int gx = 0; gx < GW; gx++) {
+                if (!(g[gy / S] & (0x10 >> (gx / S)))) continue;
+                int x = (x0 + d * (GW + GAP) + gx + SPHERE_TEX_W) % SPHERE_TEX_W;
+                ink[y0 + gy][x] = 1;
+            }
+    }
+    uint32_t fg = argb(kit_number_colour(k));
+    uint32_t edge = (fg & 0xFFFFFF) == 0xFFFFFF ? argb(0x16161C) : argb(0xFFFFFF);
+    int outline = k->pattern != KIT_PLAIN;
+    for (int y = 1; y < SPHERE_TEX_H - 1; y++)
+        for (int x = 0; x < SPHERE_TEX_W; x++) {
+            if (ink[y][x]) { out[y * SPHERE_TEX_W + x] = fg; continue; }
+            if (!outline) continue;
+            int xl = (x + SPHERE_TEX_W - 1) % SPHERE_TEX_W, xr = (x + 1) % SPHERE_TEX_W;
+            if (ink[y - 1][x] || ink[y + 1][x] || ink[y][xl] || ink[y][xr])
+                out[y * SPHERE_TEX_W + x] = edge;
+        }
 }
 
 /* ---------------------------------------------------------------- Ball */
