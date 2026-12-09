@@ -194,7 +194,12 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   copied into a 12 s ring; playback renders the copies
 │   │                     #   (render.c never touches the physics world). Goals
 │   │                     #   auto-replay from behind the goal, slowing near it;
-│   │                     #   B = instant replay; C cycles the replay's own camera
+│   │                     #   B = instant replay, or at a dead ball (out, foul,
+│   │                     #   offside; "B REPLAY" prompt) the play that led to it
+│   │                     #   (replay_start_play: from the kick that started it,
+│   │                     #   kept past the restart's teleport); the follow cam in
+│   │                     #   a replay tracks the carrier / nearest to a loose
+│   │                     #   ball; C cycles the replay's own camera
 │   │                     #   (live one untouched); never starts across a kickoff /
 │   │                     #   restart teleport.
 │   │                     #   Sun shadows off by default (--shadows / G: shadow

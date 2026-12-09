@@ -353,7 +353,12 @@ static void play_key(app *a, SDL_Keycode key) {
     }
     switch (key) {
     case SDLK_b:
-        if (a->m->phase != PHASE_FULLTIME && replay_start_last(&a->rp, INSTANT_REPLAY)) {
+        /* At a dead ball, the play that led to it; otherwise the last
+         * few seconds. */
+        if ((a->m->phase == PHASE_OUT || a->m->phase == PHASE_RESTART) && replay_start_play(&a->rp)) {
+            a->replay_cam = ui.camera;
+            a->rc.cam_init = 0;
+        } else if (a->m->phase != PHASE_FULLTIME && replay_start_last(&a->rp, INSTANT_REPLAY)) {
             a->replay_cam = ui.camera;
             a->rc.cam_init = 0;
         }
@@ -462,6 +467,7 @@ static void draw(app *a, float dt) {
     a->rc.cam = (cam_mode)(a->rp.active && a->replay_cam >= 0 ? a->replay_cam : ui.camera);
     /* A replay draws a recorded copy of the match instead of the live one. */
     const match *view = a->rp.active ? replay_frame(&a->rp) : a->m;
+    a->rc.replay = a->rp.active;
     if (a->rp.active && a->replay_cam < 0)
         render_replay_camera(&a->rc, a->camera, view, a->rp.goal_side, dt);
     else
@@ -472,6 +478,9 @@ static void draw(app *a, float dt) {
     if (a->screen == SCREEN_PLAY && a->help_t < HELP_SECONDS && !a->rp.active) flags |= HUD_HELP;
     if (mn) flags |= HUD_NO_BANNERS;
     if (a->rp.active) flags |= HUD_REPLAY | (a->screen == SCREEN_PLAY ? HUD_REPLAY_SKIP : 0);
+    else if (a->screen == SCREEN_PLAY && !mn && replay_play_available(&a->rp) &&
+             (a->m->phase == PHASE_OUT || a->m->phase == PHASE_RESTART))
+        flags |= HUD_REPLAY_OFFER;
     render_hud(&a->rc, view, a->pixels, a->render_w, a->render_h, flags);
     if (mn) {
         ui_refresh(a->active == a->gpu_rnd, a->cpu_rnd && (a->gpu_rnd || a->gpu_avail),

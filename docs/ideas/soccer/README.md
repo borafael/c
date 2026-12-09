@@ -49,7 +49,7 @@ A kit table per country: **shirt, shorts and socks colours plus a pattern** (pla
 - The flag could stay as a small crest on the chest, and in the HUD and menus.
 - Colours are inspired by each country's usual colours. The designs are our own, with no federation crests or makers' logos.
 
-## 6. The follow camera in replays tracks the ball carrier
+## 6. The follow camera in replays tracks the ball carrier — done
 
 When a replay uses the follow camera, it should follow **whoever has the ball** in the replayed frame (or whoever is nearest a loose ball), not the live game's selected player. A small change in `render.c` (`follow_camera` picks "who"), passing a "replay" mode. Probably also a bit more smoothing so it doesn't snap between players on every pass.
 
@@ -62,6 +62,8 @@ The 12-second ring buffer (`replay.c`) already holds everything, so most of the 
 - **Highlights at full time:** a reel of the best moments. The ring only keeps 12 s, so each marked moment would be copied out when it happens, at a lower rate (e.g. 30 Hz, about 0.3 MB/s, so 10 s ≈ 3.6 MB) and kept up to a cap (e.g. the 6 best).
 
 **Open:** offer only, or auto-play the top ones? How long the replay clip is (from the last restart or a fixed few seconds).
+
+**Done so far (the "replay button"):** at every dead ball a "B REPLAY" prompt shows the play that led to it: from the kick that started it, up to 7 s, slowing for the last 1.5 s. It's offered once per play, only for plays of at least 2 s. There's no moment scoring yet: every dead ball offers, and nothing plays automatically.
 
 ## 8. Referee
 

@@ -1,6 +1,6 @@
 # soccer — resume context
 
-**Status:** a working prototype in `apps/soccer/` (rules, AI, replays, night mode, shadows, sphere-skeleton figures, fouls with free kicks and penalties). `README.md` here is the backlog of what comes next, written down on 2026-12-09. Nothing in it has been started.
+**Status:** a working prototype in `apps/soccer/` (rules, AI, replays, night mode, shadows, sphere-skeleton figures, fouls with free kicks and penalties). `README.md` here is the backlog of what comes next, written down on 2026-12-09. Done since: #6 (replay follow camera) and the first part of #7 (a "B REPLAY" prompt at dead balls; no moment scoring yet).
 
 ## Suggested order
 
@@ -28,6 +28,10 @@ See each item in `README.md`. The main ones:
 - **Replays of good moments:** offered with a prompt, or auto-played for the very best?
 - **Referee:** does the ball collide with them? Cards?
 
+## Known quirk
+
+At a goal kick, an AI rival who walks into the box gets pushed back out every few frames (`keep_back`), so you see it pop about 0.6 m at a time. It's visible live. Play replays start after the restart, so they don't show it.
+
 ## Next concrete step
 
-#6: in replay playback, make the follow camera choose the ball carrier of the replayed frame (or the player nearest a loose ball), with extra smoothing so passes don't jerk it.
+#3: a backswing timer after K is released, `0.06 + 0.25 × charge` seconds before the ball leaves, with the figure's leg drawn back in proportion.
