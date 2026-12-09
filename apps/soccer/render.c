@@ -180,7 +180,7 @@ void render_build(render_ctx *r, scene *s, const match *m) {
     scene_add_box(s, scene_box_aabb((vector){-ex, -0.5f, -ez}, (vector){ex, 0.0f, ez}, m_pitch));
 
     add_stadium(s, m);
-    int m_post = add_mat(s, (scene_color){250, 250, 250}, 0.25f, 0);
+    int m_post = add_mat(s, (scene_color){250, 250, 250}, 0.0f, 0);
     int m_net = add_mat(s, (scene_color){225, 228, 232}, 0.0f, 1);
     add_goal(s, p, 1.0f, m_post, m_net);
     add_goal(s, p, -1.0f, m_post, m_net);
@@ -192,8 +192,7 @@ void render_build(render_ctx *r, scene *s, const match *m) {
         const player *pl = &m->pl[i];
         if (pl->absent) continue;
         tex_rotated(r->player_px[i], r->flag_body[pl->team], pl->rot);
-        int mat = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f,
-                              pl->role == ROLE_GK ? 0.18f : 0.06f);
+        int mat = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
         scene_add_sphere(s, (scene_sphere){.center = pl->pos, .radius = pl->radius, .material = mat});
     }
 
@@ -222,7 +221,7 @@ void render_build(render_ctx *r, scene *s, const match *m) {
     }
 
     tex_ball(r->ball_px, m->ball.rot);
-    int m_ball = add_tex_mat(s, r->ball_px, SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.08f);
+    int m_ball = add_tex_mat(s, r->ball_px, SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
     scene_add_sphere(s, (scene_sphere){.center = m->ball.pos, .radius = BALL_RADIUS, .material = m_ball});
 }
 
