@@ -64,7 +64,6 @@
 #define FOOT_HIGH        0.9f
 #define CLEAN_COS        0.0f    /* body hit with the ball on our half of them: clean */
 #define FOUL_DOWN        1.6f    /* s the fouled player stays down */
-#define FOUL_TIME        2.0f    /* dead-ball pause after a foul */
 #define TACKLED_NO_CAPTURE 0.45f
 
 #define KICKOFF_TIME     1.6f
@@ -710,8 +709,11 @@ static void move_players(match *m, float dt, int frozen) {
         if (!p->airborne) p->pos.y = p->radius;
         orient_spin(p->rot, roll_spin(p->vel, p->radius), dt);
         if (!p->airborne && p->slide <= 0.0f) {
+            /* The run cycle follows a smoothed speed, so steering jitter
+             * doesn't twitch the stride. */
             float v = flat_len(p->vel);
-            p->stride += v * dt * anim_cycles_per_metre(v);
+            p->gait += (v - p->gait) * (1.0f - expf(-dt * 5.0f));
+            p->stride += v * dt * anim_cycles_per_metre(p->gait);
             if (p->stride > 1000.0f) p->stride -= 1000.0f;   /* only the fraction matters */
         }
 
@@ -928,6 +930,8 @@ static void foul(match *m, int by, int victim) {
     const player *f = &m->pl[by];
     v->down = v->no_capture = FOUL_DOWN;
     v->hit_dir = f->slide_dir;
+    v->hit_at = v->pos;
+    v->hit_facing = v->facing;
     v->vel = (vector){0, 0, 0};
     v->action = ACT_FOULED;
     v->action_t = 0.0f;
@@ -1409,7 +1413,7 @@ void match_tick(match *m, const match_input *in) {
         int k = m->restart_taker;
         const team_t *tm = &m->team[m->pl[k].team];
         int by_human = tm->human && tm->active == m->pl[k].index && in;
-        if (m->phase_time > (by_human ? RESTART_WAIT : RESTART_AI_DELAY))
+        if (m->phase_time > (by_human ? RESTART_WAIT : m->restart_foul ? FOUL_RESTART_AI : RESTART_AI_DELAY))
             ai_take_restart(m, k);
     }
     if (live && in) {

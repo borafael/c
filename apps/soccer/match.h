@@ -50,6 +50,9 @@
 #define BALL_RADIUS     0.28f
 
 #define SLIDE_TIME      0.38f   /* s of slide-tackle lunge */
+#define FOUL_TIME       2.0f    /* s dead-ball pause after a foul */
+#define FOUL_RESTART_AI 1.9f    /* s before an AI takes a foul's free kick (the
+                                   fouled player is back together by then) */
 
 #define SIM_HZ          120
 #define SIM_DT          (1.0f / SIM_HZ)
@@ -90,6 +93,8 @@ typedef struct {
     /* Fouled (slid into before the ball): on the grass for a moment. */
     float       down;           /* seconds left */
     vector      hit_dir;        /* which way it was knocked (xz, unit) */
+    vector      hit_at;         /* where it was standing then */
+    float       hit_facing;     /*   and which way it faced */
 
     /* Keeper dive: in the air on a ballistic arc (vel.y), then down on
      * the grass for a moment. */
@@ -99,6 +104,7 @@ typedef struct {
     /* Animation inputs for the sphere figures (anim.c), kept in the match
      * so replays (copies of it) animate exactly like the live game. */
     float       stride;         /* run cycles so far (fractional) */
+    float       gait;           /* running speed, smoothed (m/s) */
     player_action action;       /* the last one-off move started */
     float       action_t;       /* seconds since it started */
 } player;

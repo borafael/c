@@ -17,9 +17,15 @@
 /* Run cycles (two steps) per metre at `speed` m/s: longer strides when
  * faster. match.c advances player.stride with it. */
 static inline float anim_cycles_per_metre(float speed) {
-    return 1.0f / (1.5f + 0.22f * speed);
+    return 1.0f / (1.7f + 0.3f * speed);
 }
 
 figure_pose anim_pose(const match *m, int pid);
+
+/* A fouled player lies in pieces through the dead-ball pause and the
+ * restart's banner, then pulls itself together. -1 when it's whole;
+ * otherwise 0..1 of the way back together, with *since = seconds since
+ * the foul. */
+float anim_scatter(const match *m, int pid, float *since);
 
 #endif

@@ -94,19 +94,41 @@ static float clip_sample(const clip *c, float t, figure_pose *out) {
     return t <= c->hold ? 1.0f : 1.0f - smooth((t - c->hold) / (end - c->hold));
 }
 
+/* ---------------------------------------------------------------- Fouled */
+
+#define REBUILD_AT   1.0f     /* s into the restart: pieces start back */
+#define REBUILD_TIME 0.6f     /*   and are together this much later */
+
+float anim_scatter(const match *m, int pid, float *since) {
+    const player *p = &m->pl[pid];
+    if (p->action != ACT_FOULED || !m->restart_foul) return -1.0f;
+    /* Only for this foul's victim: its clock started with the dead ball. */
+    float t;
+    if (m->phase == PHASE_OUT) t = m->phase_time;
+    else if (m->phase == PHASE_RESTART) t = FOUL_TIME + m->phase_time;
+    else return -1.0f;
+    if (fabsf(p->action_t - t) > 0.05f) return -1.0f;
+    *since = p->action_t;
+    float back = m->phase == PHASE_RESTART ? (m->phase_time - REBUILD_AT) / REBUILD_TIME : 0.0f;
+    return back >= 1.0f ? -1.0f : back < 0.0f ? 0.0f : back;
+}
+
 /* --------------------------------------------------------------- Running */
 
 static figure_pose run_cycle(float stride, float speed) {
-    float a = clamp01(speed / TOP_SPEED);
+    /* Ease in: a jog barely swings, only a sprint goes all out. */
+    float a = smooth(speed / TOP_SPEED);
     float th[2] = {TAU * stride, TAU * stride + 0.5f * TAU};
-    figure_pose p = {.lean = 3.0f + 17.0f * a};
+    figure_pose p = {.lean = 2.0f + 11.0f * a};
     for (int i = 0; i < 2; i++) {
         float s = sinf(th[i]), c = cosf(th[i]);
-        p.hip[i] = (6.0f + 50.0f * a) * s + 8.0f * a;
-        /* The knee folds while the leg swings through (hip going forward). */
-        p.knee[i] = 6.0f + a * (14.0f + 82.0f * fmaxf(c, 0.0f));
-        p.shoulder[i] = -(6.0f + 46.0f * a) * s;
-        p.elbow[i] = 14.0f + 72.0f * a;
+        p.hip[i] = (4.0f + 34.0f * a) * s + 5.0f * a;
+        /* The knee folds while the leg swings through (hip going forward):
+         * a smooth bump rather than a hinge snapping open. */
+        float swing = 0.5f + 0.5f * c;
+        p.knee[i] = 6.0f + a * (12.0f + 58.0f * swing * swing);
+        p.shoulder[i] = -(4.0f + 30.0f * a) * s;
+        p.elbow[i] = 18.0f + 55.0f * a;
         p.splay[i] = 10.0f;
     }
     return p;
@@ -124,8 +146,7 @@ static void upper_body(figure_pose *p, const figure_pose *from, float w) {
 
 figure_pose anim_pose(const match *m, int pid) {
     const player *p = &m->pl[pid];
-    float speed = sqrtf(p->vel.x * p->vel.x + p->vel.z * p->vel.z);
-    figure_pose pose = run_cycle(p->stride, p->airborne ? 0.0f : speed);
+    figure_pose pose = run_cycle(p->stride, p->airborne ? 0.0f : p->gait);
     figure_pose c;
     float w;
 

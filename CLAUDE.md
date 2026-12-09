@@ -163,8 +163,11 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   with match_slide_predict and only rarely goes in
 │   │                     #   when it would foul (SLIDE_RECKLESS per second):
 │   │                     #   ~6-14% of slides are fouls. With --figures the
-│   │                     #   victim's spheres scatter and reassemble
-│   │                     #   (figure_add_scattered, from action_t alone). Keeper: same size, a bit slower;
+│   │                     #   victim's spheres scatter and lie there through the
+│   │                     #   dead ball and the restart banner, then fly back
+│   │                     #   together wherever it now stands (anim_scatter,
+│   │                     #   figure_add_scattered; AI takes a foul's free kick
+│   │                     #   after FOUL_RESTART_AI). Keeper: same size, a bit slower;
 │   │                     #   in its own box has hands (more reach, catches
 │   │                     #   up to 27 m/s, harder ones are parried away) and
 │   │                     #   can't be robbed there (5 s hold limit); dives
@@ -212,7 +215,8 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   (purely visual; collision stays one sphere).
 │   │                     #   figure.c: proportions + kit + pose -> spheres;
 │   │                     #   anim.c: pose from match state only (run cycle on
-│   │                     #   player.stride, keyed clips for kick / throw-in on
+│   │                     #   player.stride, swing sized by player.gait (smoothed
+│   │                     #   speed), feet eased onto the grass; keyed clips for kick / throw-in on
 │   │                     #   player.action / action_t, slide, dive L/R, wind-up,
 │   │                     #   keeper hold, goal celebration), so replays animate
 │   │                     #   too. Spheres-only mode needs neither file beyond
