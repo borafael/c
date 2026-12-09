@@ -47,6 +47,7 @@
 #include "render.h"
 #include "flags.h"
 #include "app.h"
+#include "roster.h"
 
 #include <SDL2/SDL.h>
 
@@ -196,6 +197,9 @@ static void usage(const char *argv0) {
     printf("  --figures          Players as sphere skeletons (F toggles)\n");
     printf("  --res WxH          Resolution for --shot / --bench (default 1280x720)\n");
     printf("  --bench N          Headless: time N CPU renders of a mid-match frame\n");
+    printf("  --rosters DIR      Read squads from DIR/<CODE>.txt (also searched: rosters/\n");
+    printf("                     next to the program and in the current directory)\n");
+    printf("  --dump-roster CODE Print a country's squad in the roster file format\n");
 }
 
 static int team_arg(const char *code) {
@@ -212,6 +216,18 @@ int main(int argc, char **argv) {
         .sim_seconds = -1.0f, .app.cam = CAM_BROADCAST,
     };
     int minutes_set = 0;
+    /* --rosters first, so it wins over the default places. */
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--rosters")) roster_add_dir(argv[i + 1]);
+    char *base = SDL_GetBasePath();
+    if (base) {
+        char dir[1024];
+        snprintf(dir, sizeof dir, "%srosters", base);
+        roster_add_dir(dir);
+        SDL_free(base);
+    }
+    roster_add_dir("rosters");
+    roster_add_dir("apps/soccer/rosters");
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         int more = i + 1 < argc;
@@ -219,6 +235,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--list-teams")) {
             for (int c = 0; c < country_count(); c++)
                 printf("%s  %s\n", country_get(c)->code, country_get(c)->name);
+            return 0;
+        }
+        else if (!strcmp(a, "--rosters") && more) i++;
+        else if (!strcmp(a, "--dump-roster") && more) {
+            int c = team_arg(argv[++i]);
+            if (c < 0) return 1;
+            roster_write(stdout, c);
             return 0;
         }
         else if (!strcmp(a, "--home") && more) { if ((o.app.mc.home = team_arg(argv[++i])) < 0) return 1; }

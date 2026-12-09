@@ -84,6 +84,8 @@ typedef enum { ACT_NONE, ACT_KICK, ACT_THROW, ACT_SLIDE, ACT_DIVE_L, ACT_DIVE_R,
 typedef struct {
     int         team;
     int         index;          /* within the team; 0 is the keeper */
+    int         squad;          /* index into the country's squad (roster.c) */
+    int         number;         /* shirt number */
     player_role role;
     float       radius;
     vector      pos;            /* centre; pos.y == radius (on the ground) */
@@ -228,6 +230,7 @@ struct match {
     float        clock;         /* seconds of play elapsed */
     int          kickoff_team;  /* who kicks off next */
     int          last_scorer_team;
+    int          last_scorer;   /* pid who touched it last, -1 */
     float        charge;        /* human shot charge, 0..1 */
     float        time;          /* total simulated seconds (for animation) */
     match_stats  stats;

@@ -40,7 +40,7 @@ static const uint8_t FONT_ALPHA[26][7] = {
     {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, /* Z */
 };
 
-static const uint8_t *glyph(char c) {
+const uint8_t *hud_glyph(char c) {
     static const uint8_t COLON[7] = {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00};
     static const uint8_t DASH[7]  = {0x00,0x00,0x00,0x1F,0x00,0x00,0x00};
     static const uint8_t SLASH[7] = {0x01,0x02,0x02,0x04,0x08,0x08,0x10};
@@ -76,7 +76,7 @@ int hud_text_width(const char *s, int scale) {
 
 static void text_raw(hud_target t, int x, int y, const char *s, int scale, uint32_t c) {
     for (; *s; s++, x += 6 * scale) {
-        const uint8_t *g = glyph(*s);
+        const uint8_t *g = hud_glyph(*s);
         if (!g) continue;
         for (int r = 0; r < 7; r++)
             for (int col = 0; col < 5; col++) {

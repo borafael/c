@@ -5,6 +5,7 @@
 #include "vector.h"
 #include "flags.h"
 #include "match.h"
+#include "kit.h"
 
 /* Procedural textures. The raytracer maps an image texture on a sphere
  * with a fixed world-space equirectangular projection (it ignores the
@@ -22,6 +23,10 @@
 /* Body-space flag sphere: the flag is wrapped twice around so each
  * hemisphere shows it whole, centred on body +x (the facing direction). */
 void tex_flag_sphere(uint32_t *out, const country *c);
+
+/* Body-space chest sphere for the figures: the shirt's pattern, and the
+ * shirt number on the back (body -x). */
+void tex_kit_sphere(uint32_t *out, const kit *k, int number);
 
 /* World-space copy of a body-space sphere texture for a sphere whose body
  * x / y / z axes are `axes` in world space. */

@@ -4,6 +4,7 @@
 #include "hud.h"
 #include "figure.h"
 #include "anim.h"
+#include "roster.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -43,11 +44,12 @@ static int add_tex_mat(scene *s, uint32_t *px, int w, int h, float scale, float 
 static void free_textures(render_ctx *r) {
     free(r->pitch_px);
     for (int t = 0; t < 2; t++) free(r->flag_body[t]);
-    for (int i = 0; i < 2 * TEAM_MAX; i++) free(r->player_px[i]);
+    for (int i = 0; i < 2 * TEAM_MAX; i++) { free(r->player_px[i]); free(r->kit_body[i]); }
     free(r->ball_px);
     r->pitch_px = NULL;
     r->flag_body[0] = r->flag_body[1] = NULL;
     memset(r->player_px, 0, sizeof r->player_px);
+    memset(r->kit_body, 0, sizeof r->kit_body);
     r->ball_px = NULL;
 }
 
@@ -66,7 +68,9 @@ static int build_textures(render_ctx *r, const match *m) {
     }
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         r->player_px[i] = malloc(sph * sizeof(uint32_t));
-        if (!r->player_px[i]) return 0;
+        r->kit_body[i] = malloc(sph * sizeof(uint32_t));
+        if (!r->player_px[i] || !r->kit_body[i]) return 0;
+        r->kit_baked[i] = -1;
     }
     r->home = m->team[0].country;
     r->away = m->team[1].country;
@@ -235,27 +239,39 @@ void render_build(render_ctx *r, scene *s, const match *m) {
     int m_ball_ring = add_mat(s, (scene_color){235, 40, 40}, 0.0f, 1);
     s->materials[m_ring].no_shadow = s->materials[m_ball_ring].no_shadow = 1;   /* HUD, not things */
 
-    figure_kit kit[2];
+    /* Figures wear kits (kit.c); kit[t][1] is the keeper's. */
+    figure_kit kit[2][2];
+    match_kits mk = kits_for_match(m->team[0].country, m->team[1].country);
     if (r->figures)
-        for (int t = 0; t < 2; t++) kit[t] = figure_kit_add(s, country_get(m->team[t].country));
+        for (int t = 0; t < 2; t++) {
+            kit[t][0] = figure_kit_add(s, &mk.outfield[t], 0);
+            kit[t][1] = figure_kit_add(s, &mk.keeper[t], 1);
+        }
     for (int i = 0; i < 2 * m->n_per_team; i++) {
         const player *pl = &m->pl[i];
         if (pl->absent) continue;
         if (r->figures) {
-            /* Sphere skeleton posed by anim.c; the flag on its chest
-             * faces where the player faces. */
+            /* Sphere skeleton posed by anim.c; the shirt on its chest
+             * (pattern, number on the back) faces where the player faces. */
+            int gk = pl->role == ROLE_GK;
+            const figure_kit *fk = &kit[pl->team][gk];
+            int key = pl->number * 2 + gk;
+            if (r->kit_baked[i] != key) {
+                tex_kit_sphere(r->kit_body[i], gk ? &mk.keeper[pl->team] : &mk.outfield[pl->team], pl->number);
+                r->kit_baked[i] = key;
+            }
             float f = pl->facing;
             vector axes[3] = {{cosf(f), 0, sinf(f)}, {0, 1, 0}, {-sinf(f), 0, cosf(f)}};
-            tex_rotated(r->player_px[i], r->flag_body[pl->team], axes);
+            tex_rotated(r->player_px[i], r->kit_body[i], axes);
             int chest = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
             figure_pose pose = anim_pose(m, i);
             float since, back = anim_scatter(m, i, &since);
             if (back >= 0.0f)
-                figure_add_scattered(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f,
+                figure_add_scattered(s, &pose, fk, chest, pl->pos.x, pl->pos.z, f,
                                      pl->hit_at.x, pl->hit_at.z, pl->hit_facing,
                                      since, back, pl->hit_dir, (unsigned)i + 1u);
             else
-                figure_add(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f);
+                figure_add(s, &pose, fk, chest, pl->pos.x, pl->pos.z, f);
             continue;
         }
         tex_rotated(r->player_px[i], r->flag_body[pl->team], pl->rot);
@@ -431,6 +447,23 @@ void render_replay_camera(render_ctx *r, scene_camera *cam, const match *m, int 
 
 static uint32_t argb(uint32_t rgb) { return 0xFF000000u | rgb; }
 
+/* "9 SILVEIRA" */
+static void player_label(char *buf, size_t cap, const match *m, int pid) {
+    const player *p = &m->pl[pid];
+    const squad *sq = roster_get(m->team[p->team].country);
+    snprintf(buf, cap, "%d %s", p->number, sq->p[p->squad].name);
+}
+
+/* A name tag in a bottom corner (right = 1): a bar in the team's colour,
+ * then the text. */
+static void name_tag(hud_target t, int sc, int right, int y, const char *text, uint32_t team_rgb) {
+    int tw = hud_text_width(text, sc), bw = tw + 9 * sc;
+    int x = right ? t.w - 4 * sc - bw : 4 * sc;
+    hud_blend_rect(t, x, y, bw, 11 * sc, 0x000000, 0.55f);
+    hud_rect(t, x, y, 2 * sc, 11 * sc, argb(team_rgb));
+    hud_text(t, x + 5 * sc, y + 2 * sc, text, sc, 0xFFFFFFFF);
+}
+
 void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
                 int flags) {
     (void)r;
@@ -499,6 +532,16 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
             const country *c = country_get(m->team[m->last_scorer_team].country);
             hud_text_center(t, h / 3, "GOAL!", big, 0xFFFFFFFF);
             hud_text_center(t, h / 3 + 10 * big, c->name, sc * 2, argb(c->hud_rgb));
+            int who = m->last_scorer;
+            if (who >= 0) {
+                char lab[48];
+                player_label(lab, sizeof lab, m, who);
+                if (m->pl[who].team != m->last_scorer_team)
+                    snprintf(buf, sizeof buf, "OWN GOAL  %s", lab);
+                else
+                    snprintf(buf, sizeof buf, "%s", lab);
+                hud_text_center(t, h / 3 + 10 * big + 20 * sc, buf, sc, 0xFFFFFFFF);
+            }
         }
     } else if (m->phase == PHASE_OUT ||
                (m->phase == PHASE_RESTART && m->phase_time < 1.2f)) {
@@ -524,6 +567,25 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
      * restart banner while that shows). */
     if ((flags & HUD_REPLAY_OFFER) && !(flags & HUD_NO_BANNERS))
         hud_text_center(t, h / 4 + 34 * sc, "B  REPLAY", sc, 0xFFFFD84A);
+
+    /* Names, bottom corners: left the player you control, right whoever
+     * has the ball (when that's someone else). Above the help strip. */
+    if (m->phase != PHASE_FULLTIME) {
+        int s1 = sc > 1 ? sc - 1 : 1;
+        int y = h - 15 * sc - ((flags & HUD_HELP) ? 22 * s1 : 0);
+        int you = -1;
+        for (int tm = 0; tm < 2; tm++)
+            if (m->team[tm].human) you = match_pid(m, tm, m->team[tm].active);
+        if (you >= 0 && !m->pl[you].absent) {
+            player_label(buf, sizeof buf, m, you);
+            name_tag(t, sc, 0, y, buf, country_get(m->team[m->pl[you].team].country)->hud_rgb);
+        }
+        int car = m->ball.state != BALL_FREE ? m->ball.carrier : -1;
+        if (car >= 0 && car != you) {
+            player_label(buf, sizeof buf, m, car);
+            name_tag(t, sc, 1, y, buf, country_get(m->team[m->pl[car].team].country)->hud_rgb);
+        }
+    }
 
     /* Shot power. */
     if (m->charge > 0.0f && !(flags & HUD_REPLAY)) {

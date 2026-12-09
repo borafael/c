@@ -53,30 +53,16 @@ static int add_mat(scene *s, scene_color c) {
     return scene_add_material(s, m);
 }
 
-static float colour_dist(uint32_t a, uint32_t b) {
-    float dr = (float)((a >> 16) & 255) - (float)((b >> 16) & 255);
-    float dg = (float)((a >> 8) & 255) - (float)((b >> 8) & 255);
-    float db = (float)(a & 255) - (float)(b & 255);
-    return dr * dr + dg * dg + db * db;
-}
-
-figure_kit figure_kit_add(scene *s, const country *c) {
-    /* Shirt in the team's colour; shorts in the flag colour furthest from
-     * it, so the two always read apart (Brazil: yellow over blue). */
-    uint32_t shorts = c->hud_rgb;
-    float best = -1.0f;
-    for (int y = 0; y < 5; y++)
-        for (int x = 0; x < 5; x++) {
-            uint32_t col = country_sample(c, (0.5f + (float)x) / 5.0f, (0.5f + (float)y) / 5.0f);
-            float d = colour_dist(col, c->hud_rgb);
-            if (d > best) { best = d; shorts = col; }
-        }
+figure_kit figure_kit_add(scene *s, const kit *k, int keeper) {
+    /* Outfield players' hands are pale (the vector-man gloves); keepers'
+     * gloves are in their kit's trim. */
     return (figure_kit){
-        .head   = add_mat(s, (scene_color){228, 228, 234}),
-        .shirt  = add_mat(s, rgb(c->hud_rgb)),
-        .shorts = add_mat(s, rgb(shorts)),
-        .hands  = add_mat(s, (scene_color){242, 242, 242}),
-        .boots  = add_mat(s, (scene_color){26, 26, 30}),
+        .head    = add_mat(s, (scene_color){228, 228, 234}),
+        .sleeve  = {add_mat(s, rgb(kit_sleeve(k, 0))), add_mat(s, rgb(kit_sleeve(k, 1)))},
+        .shorts  = add_mat(s, rgb(k->shorts)),
+        .socks   = add_mat(s, rgb(k->socks)),
+        .hands   = keeper ? add_mat(s, rgb(k->trim)) : add_mat(s, (scene_color){242, 242, 242}),
+        .boots   = add_mat(s, (scene_color){26, 26, 30}),
     };
 }
 
@@ -119,8 +105,8 @@ static int skeleton(bone *out, const figure_pose *ps, const figure_kit *kit, int
         vector sh = UPPER(0, SHOULDER_UP, side * SHOULDER_Z);
         vector el = along(sh, limb_dir(ps->shoulder[i] + ps->lean, ps->splay[i], side), UPPER_ARM);
         vector ha = along(el, limb_dir(ps->shoulder[i] + ps->lean + ps->elbow[i], ps->splay[i], side), FOREARM);
-        out[n++] = (bone){sh, SHOULDER_R, kit->shirt};
-        out[n++] = (bone){el, ELBOW_R, kit->shirt};
+        out[n++] = (bone){sh, SHOULDER_R, kit->sleeve[i]};
+        out[n++] = (bone){el, ELBOW_R, kit->sleeve[i]};
         out[n++] = (bone){ha, HAND_R, kit->hands};
 
         vector top = {0, LEG_TOP_Y, side * LEG_Z};
@@ -128,7 +114,7 @@ static int skeleton(bone *out, const figure_pose *ps, const figure_kit *kit, int
         vector kn = along(top, thigh, THIGH);
         vector an = along(kn, limb_dir(ps->hip[i] - ps->knee[i], 0.0f, side), SHIN);
         out[n++] = (bone){along(top, thigh, 0.06f), HIP_JOINT_R, kit->shorts};
-        out[n++] = (bone){kn, KNEE_R, kit->shorts};
+        out[n++] = (bone){kn, KNEE_R, kit->socks};
         out[n++] = (bone){vector_add(an, (vector){0.09f, -0.02f, 0}), BOOT_R, kit->boots};
     }
 #undef UPPER

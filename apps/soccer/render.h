@@ -16,6 +16,8 @@ typedef struct {
     float     pitch_span;
     uint32_t *flag_body[2];                     /* per team, body space */
     uint32_t *player_px[2 * TEAM_MAX];          /* per player, world space */
+    uint32_t *kit_body[2 * TEAM_MAX];           /* figures' chest per player, body space */
+    int       kit_baked[2 * TEAM_MAX];          /* what kit_body holds (number, keeper), -1 none */
     uint32_t *ball_px;
     int       home, away, team_size;            /* what the textures were built for */
     /* Smoothed camera target. */

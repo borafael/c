@@ -34,7 +34,7 @@ Today `BALL_WINDUP` only swings the ball round to the kick angle (`WINDUP_REVS`)
 
 **Done:** `PS_KICK`. The backswing is `match_backswing(power) = 0.04 + 0.16 × power` s, with power taken from the kick's speed (12 m/s → 0, 34 m/s → 1), so passes get a short one too. The first try (`0.06 + 0.25 × power`) cut 5-a-side goals from 31 to 21 over 6 seeds: defenders stepped into the line. The shorter one gives 33.
 
-## 4. Rosters and player names
+## 4. Rosters and player names — done
 
 Each team gets a squad: name, shirt number, position and the stats from #1. The HUD shows **the name (and number) of the player you control**, e.g. in a corner or above the yellow ring, plus who is on the ball.
 
@@ -42,7 +42,9 @@ Each team gets a squad: name, shirt number, position and the stats from #1. The 
 - **Names:** fictional names generated per country (name pools by language), not real players. That avoids using real people's names and likenesses. You can type real ones into the files yourself if you want.
 - The match picks the first N from the squad for `--players N`, keeper first. Substitutions come much later.
 
-## 5. Real kits instead of flags
+**Done:** `roster.c`. Built-in squads of 11 (names from per-language pools, seeded by the country code, so the same every match), overridden by `rosters/CODE.txt` (format in `apps/soccer/rosters/README.txt`; a file can name just a few players, the built-in squad fills the rest). Picked keeper first then by position. The HUD shows your player and the carrier ("9 SILVEIRA") in the bottom corners and the scorer under GOAL. `--dump-roster CODE` prints a squad to start a file from. Stats columns are read and stored but unused until #1.
+
+## 5. Real kits instead of flags — done (figures)
 
 A kit table per country: **shirt, shorts and socks colours plus a pattern** (plain, vertical stripes, hoops, sash, halves), with home and away versions. Away is used when the two kits clash; "clash" is a colour-distance check like the one `figure_kit_add` already does for shorts.
 
@@ -50,6 +52,8 @@ A kit table per country: **shirt, shorts and socks colours plus a pattern** (pla
 - **Sphere mode:** the single sphere wears the kit texture instead of the flag.
 - The flag could stay as a small crest on the chest, and in the HUD and menus.
 - Colours are inspired by each country's usual colours. The designs are our own, with no federation crests or makers' logos.
+
+**Done:** `kit.c` for the figures only; plain spheres keep the flag (decided). Home / away per country, patterns plain, stripes, hoops, sash, halves, checks and a chest band; the away side changes when the shirts are closer than a redmean colour distance; keepers get a plain kit unlike both. Sleeves are the shoulder and elbow spheres, socks the knees. The number is on the back (white or near-black, outlined on patterns). No socks / shorts clash check yet.
 
 ## 6. The follow camera in replays tracks the ball carrier — done
 

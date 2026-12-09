@@ -1,6 +1,6 @@
 # soccer — resume context
 
-**Status:** a working prototype in `apps/soccer/` (rules, AI, replays, night mode, shadows, sphere-skeleton figures, fouls with free kicks and penalties). `README.md` here is the backlog of what comes next, written down on 2026-12-09. Done since: #6 (replay follow camera), the first part of #7 (a "B REPLAY" prompt at dead balls; no moment scoring yet), explicit player states, and #3 (`PS_KICK` backswing).
+**Status:** a working prototype in `apps/soccer/` (rules, AI, replays, night mode, shadows, sphere-skeleton figures, fouls with free kicks and penalties). `README.md` here is the backlog of what comes next, written down on 2026-12-09. Done since: #6 (replay follow camera), the first part of #7 (a "B REPLAY" prompt at dead balls; no moment scoring yet), explicit player states, #3 (`PS_KICK` backswing), and #5 + #4 (kits on the figures, squads with names).
 
 ## Suggested order
 
@@ -18,6 +18,8 @@ Cheap, self-contained items first, then the data model that several others hang 
 
 - Player names are **fictional**, generated per country, not real players. Real names can be typed into the roster files by hand.
 - Kits are inspired by national colours, with our own designs: no crests or makers' logos.
+- Kits only on the figures; the plain spheres keep the flag.
+- Squads are built in, with optional `rosters/CODE.txt` override files; the stats columns exist now (read and stored, unused).
 - New visual-only systems keep the rule the figures follow: all state the renderer needs lives in `match` (so replays show it), and the drawing is a pure function of it.
 
 ## Open questions
@@ -38,4 +40,4 @@ At a goal kick, an AI rival who walks into the box gets pushed back out every fe
 
 ## Next concrete step
 
-#5 + #4: one data file per country (kit colours and pattern, squad names, numbers, positions). Kits replace the flag texture; the controlled player's name goes in the HUD.
+#1 Stats: copy each picked player's `player_stats` (roster.c) into `player`, then speed scaling, a stamina pool with a HUD bar, and strength-weighted contact in `move_players`.
