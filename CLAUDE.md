@@ -153,7 +153,18 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   you pass / shoot; anyone touching the carried ball
 │   │                     #   (rival or team-mate) takes it. SPACE slide tackle
 │   │                     #   knocks it off a carrier / pokes a loose ball (AI
-│   │                     #   slides too). Keeper: same size, a bit slower;
+│   │                     #   slides too). Fouls (slide_touch): a slide that hits
+│   │                     #   the carrier's sphere with the ball beyond them
+│   │                     #   (from behind / behind-side) before touching it is
+│   │                     #   a foul: victim down FOUL_DOWN, direct free kick
+│   │                     #   there or a penalty from the spot in the slider's
+│   │                     #   box (box cleared; AI shoots pens and close free
+│   │                     #   kicks). Front / side tackles win it. The AI judges
+│   │                     #   with match_slide_predict and only rarely goes in
+│   │                     #   when it would foul (SLIDE_RECKLESS per second):
+│   │                     #   ~6-14% of slides are fouls. With --figures the
+│   │                     #   victim's spheres scatter and reassemble
+│   │                     #   (figure_add_scattered, from action_t alone). Keeper: same size, a bit slower;
 │   │                     #   in its own box has hands (more reach, catches
 │   │                     #   up to 27 m/s, harder ones are parried away) and
 │   │                     #   can't be robbed there (5 s hold limit); dives

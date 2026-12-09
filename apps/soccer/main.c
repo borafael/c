@@ -85,11 +85,11 @@ static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
 
 static void print_result(const match *m) {
     const country *a = country_get(m->team[0].country), *b = country_get(m->team[1].country);
-    printf("%s %d - %d %s  (%.0f s played)  passes %d  shots %d  saves %d  steals %d (%d friendly)  slides %d (%d won it)  captures %d  throw-ins %d  corners %d  goal kicks %d  offsides %d  dives %d\n",
+    printf("%s %d - %d %s  (%.0f s played)  passes %d  shots %d  saves %d  steals %d (%d friendly)  slides %d (%d won it)  captures %d  throw-ins %d  corners %d  goal kicks %d  offsides %d  fouls %d (%d penalties)  dives %d\n",
            a->code, m->team[0].score, m->team[1].score, b->code, m->clock,
            m->stats.passes, m->stats.shots, m->stats.saves, m->stats.steals, m->stats.friendly_steals,
            m->stats.slides, m->stats.tackles, m->stats.captures,
-           m->stats.throw_ins, m->stats.corners, m->stats.goal_kicks, m->stats.offsides, m->stats.dives);
+           m->stats.throw_ins, m->stats.corners, m->stats.goal_kicks, m->stats.offsides, m->stats.fouls, m->stats.penalties, m->stats.dives);
 }
 
 static int run_headless(const options *o) {

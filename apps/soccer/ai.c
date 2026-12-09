@@ -22,8 +22,10 @@
 #define MATE_CLEARANCE  3.6f
 #define PRESSURE_DIST   2.8f
 #define LANE_CLEAR      1.3f
-#define SLIDE_CHANCE    0.7f     /* per second while in range of a carrier */
+#define SLIDE_CHANCE    2.5f     /* per second, in range of a carrier, when it looks clean */
 #define SLIDE_AIM_ERR   0.45f    /* radians, either side */
+#define SLIDE_RECKLESS  0.04f    /* per second when it would be a foul (misjudged) */
+#define SLIDE_SAFE_COS  0.5f     /* ball within 60 degrees of our side of the carrier */
 #define PLAYER_SPEED_AI 7.0f     /* m/s, rough closing speed for leads */
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -473,13 +475,23 @@ void ai_think(match *m, int pid, float dt) {
         p->want_speed = 1.0f;
         p->sprint = flat_dist(p->pos, at) > 6.0f;
         /* Close on a carrier: now and then go to ground for it. */
-        if (b->state != BALL_FREE && flat_dist(p->pos, b->pos) < p->radius + 2.4f &&
-            match_rand(m) < SLIDE_CHANCE * dt)
-        {
+        if (b->state != BALL_FREE && flat_dist(p->pos, b->pos) < p->radius + 2.4f) {
             /* Not every lunge is well judged. */
             vector to = vector_sub(ball_at, p->pos);
             float a = atan2f(to.z, to.x) + (match_rand(m) * 2.0f - 1.0f) * SLIDE_AIM_ERR;
-            match_slide(m, pid, (vector){cosf(a), 0, sinf(a)});
+            vector dir = {cosf(a), 0, sinf(a)};
+            /* Go in when it looks like winning the ball; when it would take
+             * the man first, hold off (mostly). */
+            slide_outcome o = match_slide_predict(m, pid, dir);
+            /* The carrier can still turn and shield it: only trust a ball
+             * that's on our side of them. */
+            const player *c = &m->pl[b->carrier];
+            vector cb = flat(vector_sub(b->pos, c->pos)), cp = flat(vector_sub(p->pos, c->pos));
+            float facing_us = vector_dot(cb, cp) / (flat_len(cb) * flat_len(cp) + 1e-6f);
+            if (o == SLIDE_WINS && facing_us < SLIDE_SAFE_COS) o = SLIDE_FOULS;
+            float rate = o == SLIDE_WINS ? SLIDE_CHANCE : o == SLIDE_FOULS ? SLIDE_RECKLESS : 0.0f;
+            if (match_rand(m) < rate * dt)
+                match_slide(m, pid, dir);
         }
         return;
     }
@@ -549,7 +561,21 @@ void ai_take_restart(match *m, int pid) {
         return;
     }
     case RESTART_FREE_KICK: {
-        /* Indirect: play it to a team-mate, forwards if possible; else
+        if (m->restart_penalty) {
+            /* Low and hard for one side of the goal. */
+            float side = match_rand(m) < 0.5f ? -1.0f : 1.0f;
+            match_shoot(m, pid, side * (0.45f + 0.4f * match_rand(m)), 0.8f);
+            return;
+        }
+        /* A direct free kick in range: mostly have a go. */
+        vector goal = match_attack_goal(m, p->team);
+        float dg = flat_dist(p->pos, goal);
+        if (m->restart_foul && dg < 26.0f && fabsf(p->pos.z) < 14.0f && match_rand(m) < 0.65f) {
+            float side = match_rand(m) < 0.5f ? -1.0f : 1.0f;
+            match_shoot(m, pid, side * (0.5f + 0.4f * match_rand(m)), 0.75f + 0.2f * match_rand(m));
+            return;
+        }
+        /* Play it to a team-mate, forwards if possible; else
          * lift it towards the box for someone to run onto. */
         int to = ai_pick_receiver(m, pid, (vector){0, 0, 0}, 1);
         if (to >= 0) match_pass_to(m, pid, to);

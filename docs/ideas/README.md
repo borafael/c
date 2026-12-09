@@ -38,6 +38,7 @@ Most target the "low-spec" theme (ranging from 286-class to modern Raspberry Pi 
 | [`barnstorm/`](barnstorm/) | Corncob 3D / F-19-style low-altitude flight combat, flat-shaded polygonal | `flat-poly/` | seeded |
 | [`anti-grav-racer/`](anti-grav-racer/) | Hi Octane / Wipeout 2097-style anti-grav racing — reflective tracks, banked turns, corkscrews, tunnels | `libs/raytrace` | **prototype** in `apps/racer/` |
 | [`planetoid/`](planetoid/) | Sphere-gun FPS on little planetoids — jump between worlds that capture you with their own gravity; your shots curve and orbit | `libs/raytrace`, `libs/physics` (+ gravity sources), patterns from `apps/ricochet` | **prototype** in `apps/planetoid/` (milestone 1) |
+| [`soccer/`](soccer/) | Sphere soccer: national teams of sphere players (or sphere-skeleton figures), fouls, replays, night games. The folder holds the feature backlog | `libs/raytrace`, `libs/physics` | **prototype** in `apps/soccer/`; backlog in `soccer/README.md` |
 
 ## The shared architectural pattern
 

@@ -249,7 +249,11 @@ void render_build(render_ctx *r, scene *s, const match *m) {
             tex_rotated(r->player_px[i], r->flag_body[pl->team], axes);
             int chest = add_tex_mat(s, r->player_px[i], SPHERE_TEX_W, SPHERE_TEX_H, 1.0f, 0.0f);
             figure_pose pose = anim_pose(m, i);
-            figure_add(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f);
+            if (pl->action == ACT_FOULED && pl->action_t < FIGURE_SCATTER_TIME)
+                figure_add_scattered(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f,
+                                     pl->action_t, pl->hit_dir, (unsigned)i + 1u);
+            else
+                figure_add(s, &pose, &kit[pl->team], chest, pl->pos.x, pl->pos.z, f);
             continue;
         }
         tex_rotated(r->player_px[i], r->flag_body[pl->team], pl->rot);
@@ -478,7 +482,9 @@ void render_hud(const render_ctx *r, const match *m, uint32_t *px, int w, int h,
                (m->phase == PHASE_RESTART && m->phase_time < 1.2f)) {
         static const char *const NAMES[] = {"", "THROW-IN", "CORNER", "GOAL KICK", "FREE KICK"};
         const country *c = country_get(m->team[m->restart_team].country);
-        const char *title = m->phase == PHASE_OUT && m->restart_offside ? "OFFSIDE" : NAMES[m->restart];
+        const char *title = m->restart_penalty ? "PENALTY"
+                          : m->phase == PHASE_OUT && m->restart_offside ? "OFFSIDE"
+                          : m->phase == PHASE_OUT && m->restart_foul ? "FOUL" : NAMES[m->restart];
         hud_text_center(t, h / 4, title, sc * 2, 0xFFFFFFFF);
         hud_text_center(t, h / 4 + 20 * sc, c->name, sc, argb(c->hud_rgb));
     } else if (m->phase == PHASE_KICKOFF && m->clock < 0.01f) {

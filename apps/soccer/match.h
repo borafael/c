@@ -58,7 +58,7 @@ typedef enum { ROLE_GK, ROLE_DEF, ROLE_MID, ROLE_FWD } player_role;
 
 /* One-off moves the sphere figures animate (anim.c). A dive is to the
  * keeper's left or right (right = the +z side when facing +x). */
-typedef enum { ACT_NONE, ACT_KICK, ACT_THROW, ACT_SLIDE, ACT_DIVE_L, ACT_DIVE_R } player_action;
+typedef enum { ACT_NONE, ACT_KICK, ACT_THROW, ACT_SLIDE, ACT_DIVE_L, ACT_DIVE_R, ACT_FOULED } player_action;
 
 typedef struct {
     int         team;
@@ -85,6 +85,11 @@ typedef struct {
     float       slide_recover;  /* seconds of sluggishness left */
     float       slide_cooldown; /* seconds until the next slide */
     vector      slide_dir;
+    int         slide_won;      /* this slide has touched the ball */
+
+    /* Fouled (slid into before the ball): on the grass for a moment. */
+    float       down;           /* seconds left */
+    vector      hit_dir;        /* which way it was knocked (xz, unit) */
 
     /* Keeper dive: in the air on a ballistic arc (vel.y), then down on
      * the grass for a moment. */
@@ -163,7 +168,7 @@ typedef struct {
 /* Counters for headless runs and tuning. */
 typedef struct {
     int passes, shots, steals, friendly_steals, saves, captures, slides, tackles, dives;
-    int throw_ins, corners, goal_kicks, offsides;
+    int throw_ins, corners, goal_kicks, offsides, fouls, penalties;
 } match_stats;
 
 typedef struct match match;
@@ -216,6 +221,8 @@ struct match {
     vector       restart_spot;
     int          restart_kicks; /* match.kicks when it was taken */
     int          restart_offside; /* the pending free kick is for offside */
+    int          restart_foul;    /* ... for a foul (direct) */
+    int          restart_penalty; /* ... a foul in the box: from the spot */
     /* Offside: team-mates of the last kicker who were offside when it was
      * played (bit per pid); cleared once an opponent touches the ball. */
     uint32_t     offside_mask;
@@ -263,10 +270,18 @@ int match_pass_at(match *m, int from_pid, int to_pid, vector target, int chip);
 int match_kick(match *m, int pid, vector dir, float speed, float loft);
 int match_shoot(match *m, int pid, float aim_z, float power01);
 /* Slide tackle along `dir` (xz). Anyone but the carrier, off cooldown.
- * A sliding sphere that touches the ball or the carrier knocks the ball
- * loose (even through the fresh-carrier protection; not off a keeper
- * holding in its own box) and pokes a free ball away. */
+ * The slide reaches the ball with the sphere or the leg out in front
+ * (SLIDE_LEG); touching it first knocks it loose (even through the
+ * fresh-carrier protection; not off a keeper holding in its own box)
+ * and pokes a free ball away. Hitting the carrier's sphere before the
+ * ball is a foul: the victim goes down, the other side gets a direct
+ * free kick there (a penalty in the slider's own box). */
 int match_slide(match *m, int pid, vector dir);
+/* What a slide along `dir` started now would meet first if everyone kept
+ * going as they are: SLIDE_WINS the ball, SLIDE_FOULS the carrier, or
+ * SLIDE_MISSES both. */
+typedef enum { SLIDE_MISSES, SLIDE_WINS, SLIDE_FOULS } slide_outcome;
+slide_outcome match_slide_predict(const match *m, int pid, vector dir);
 
 /* ai.c */
 void ai_think(match *m, int pid, float dt);
