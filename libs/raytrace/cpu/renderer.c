@@ -80,27 +80,32 @@ static void cpu_destroy(rt_renderer *r) {
     free(r);
 }
 
-static void cpu_render(rt_renderer *r,
-                       const scene *scene_in,
-                       const scene_camera *camera,
-                       const rt_viewport *viewport,
-                       uint32_t *pixels,
-                       rt_gbuffer *gbuf) {
+static int cpu_render_band(rt_renderer *r,
+                           const scene *scene_in,
+                           const scene_camera *camera,
+                           const rt_viewport *viewport,
+                           uint32_t *pixels,
+                           rt_gbuffer *gbuf,
+                           int y0, int y1, unsigned flags) {
     cpu_backend_data *d = r->backend_data;
     /* Skinning mutates mesh vertex buffers and BVHs; the rest of the
      * render path treats the scene as read-only. The renderer interface
-     * passes a const pointer for the rigid contract — cast away locally. */
+     * passes a const pointer for the rigid contract — cast away locally.
+     * With RT_RENDER_PREPARED the caller already skinned, and this call
+     * only reads the scene. */
     scene *scn = (scene *)(uintptr_t)scene_in;
+    int rows = y1 - y0;
 
-    int rows_per = viewport->height / d->num_threads;
+    int rows_per = rows / d->num_threads;
     if (rows_per < 1) rows_per = 1;
 
-    int n = viewport->height / rows_per;
+    int n = rows / rows_per;
     if (n > d->num_threads) n = d->num_threads;
     if (n < 1) n = 1;
 
     const mat4 *mesh_world_inv = NULL;
-    if (rt_scene_accel_resolve(&d->accel, scn) && scn->mesh_count > 0) {
+    int skin = !(flags & RT_RENDER_PREPARED);
+    if (rt_scene_accel_resolve_ex(&d->accel, scn, skin) && scn->mesh_count > 0) {
         mesh_world_inv = d->accel.mesh_world_inv;
     }
 
@@ -115,8 +120,8 @@ static void cpu_render(rt_renderer *r,
             .pixels          = pixels,
             .gbuf            = gbuf,
             .viewport        = viewport,
-            .y_start         = i * rows_per,
-            .y_end           = (i == n - 1) ? viewport->height : (i + 1) * rows_per,
+            .y_start         = y0 + i * rows_per,
+            .y_end           = (i == n - 1) ? y1 : y0 + (i + 1) * rows_per,
             .camera          = camera,
             .scene           = scn,
             .sbvh            = sbvh,
@@ -126,6 +131,17 @@ static void cpu_render(rt_renderer *r,
         thread_pool_submit(d->pool, cpu_render_task_fn, &d->tasks[i]);
     }
     thread_pool_wait(d->pool);
+    return 0;
+}
+
+static void cpu_render(rt_renderer *r,
+                       const scene *scene_in,
+                       const scene_camera *camera,
+                       const rt_viewport *viewport,
+                       uint32_t *pixels,
+                       rt_gbuffer *gbuf) {
+    (void)cpu_render_band(r, scene_in, camera, viewport, pixels, gbuf,
+                          0, viewport->height, 0);
 }
 
 static const char *cpu_name(const rt_renderer *r) {
@@ -139,7 +155,9 @@ static void cpu_set_interlace(rt_renderer *r, int field) {
     d->interlace_field = field;
 }
 
-rt_renderer *rt_cpu_renderer_create(void) {
+/* threads <= 0: RT_CPU_THREADS, else every core. Used directly by the
+ * multi backend to split cores between CPU workers. */
+rt_renderer *rt_cpu_renderer_create_threads(int threads) {
     rt_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
 
@@ -149,7 +167,7 @@ rt_renderer *rt_cpu_renderer_create(void) {
         return NULL;
     }
 
-    int n = env_int_or("RT_CPU_THREADS", 0);
+    int n = threads > 0 ? threads : env_int_or("RT_CPU_THREADS", 0);
     if (n < 1) {
         n = detect_cpu_count();
         if (n < 1) n = 4;
@@ -180,6 +198,11 @@ rt_renderer *rt_cpu_renderer_create(void) {
     r->render_fn        = cpu_render;
     r->name_fn          = cpu_name;
     r->set_interlace_fn = cpu_set_interlace;
+    r->render_band_fn   = cpu_render_band;
     r->backend_data     = d;
     return r;
+}
+
+rt_renderer *rt_cpu_renderer_create(void) {
+    return rt_cpu_renderer_create_threads(0);
 }

@@ -243,7 +243,7 @@ static int add_ball(physics_world *w, vector p, vector v) {
     return physics_world_add(w, &d);
 }
 
-typedef struct { int n[5]; float last_speed; int last_other; vector last_normal; } contact_log;
+typedef struct { int n[6]; float last_speed; int last_other; vector last_normal; } contact_log;
 static void log_contact(void *user, physics_world *w, const physics_contact *c) {
     (void)w;
     contact_log *l = user;
@@ -600,6 +600,176 @@ START_TEST(test_boxes_deterministic)
 }
 END_TEST
 
+/* ---------- planets ---------- */
+
+/* A planet world: no ground, no walls, no fall_gravity; ground-like
+ * settings for landing. */
+static physics_config planet_config(const physics_planet *pl, int n) {
+    physics_config c = physics_default_config();
+    c.max_bodies = 16;
+    c.num_threads = 1;
+    c.gravity = 0.0f;
+    c.merge_on_contact = 0;
+    c.collisions = 1;
+    c.ground_settle_speed = 1.0f;
+    c.ground_grip = 0.7f;
+    c.roll_friction = 1.5f;
+    c.sleep_speed = 0.1f;
+    c.planets = pl;
+    c.planet_count = n;
+    c.max_substep_dist = 0.05f;
+    c.min_substeps = 1;
+    c.max_substeps = 256;
+    return c;
+}
+
+/* Surface gravity at the surface, a quarter of it at twice the radius,
+ * summed over planets (cancelling midway between two equal ones). */
+START_TEST(test_planet_gravity_field)
+{
+    physics_planet pl[2] = {{{0, 0, 0}, 10.0f, 12.0f, 0.5f}, {{40, 0, 0}, 10.0f, 12.0f, 0.5f}};
+    physics_config c = planet_config(pl, 1);
+    physics_world *w = physics_world_create(&c);
+    vector g = physics_world_planet_gravity(w, (vector){0, 10, 0});
+    ck_assert_float_eq_tol(g.y, -12.0f, 1e-4f);
+    g = physics_world_planet_gravity(w, (vector){0, 0, -20});
+    ck_assert_float_eq_tol(g.z, 3.0f, 1e-4f);
+    physics_world_destroy(w);
+    c = planet_config(pl, 2);
+    w = physics_world_create(&c);
+    g = physics_world_planet_gravity(w, (vector){20, 0, 0});
+    ck_assert_float_eq_tol(vector_magnitude(g), 0.0f, 1e-5f);
+    physics_world_destroy(w);
+    /* No planets: no pull. */
+    c = planet_config(NULL, 0);
+    w = physics_world_create(&c);
+    g = physics_world_planet_gravity(w, (vector){1, 2, 3});
+    ck_assert_float_eq_tol(vector_magnitude(g), 0.0f, 1e-9f);
+    physics_world_destroy(w);
+}
+END_TEST
+
+/* Dropped from above a planet (the planet has no up), a ball falls,
+ * bounces, settles on the surface and sleeps there, reporting PLANET
+ * contacts with the surface normal. */
+START_TEST(test_planet_ball_lands_and_sleeps)
+{
+    physics_planet pl = {{3, -2, 5}, 8.0f, 10.0f, 0.4f};
+    physics_config c = planet_config(&pl, 1);
+    contact_log log = {0};
+    c.on_contact = log_contact;
+    c.contact_user = &log;
+    physics_world *w = physics_world_create(&c);
+    vector dir = vector_normalize((vector){-1, -2, 0.5f});
+    int b = add_ball(w, vector_add(pl.center, vector_scale(dir, 12.0f)), (vector){0.5f, 0, 0.3f});
+    for (int i = 0; i < 60 * 10; i++) physics_world_advance(w, 1.0f / 60.0f);
+    physics_body s = physics_world_body(w, b);
+    ck_assert(s.sleeping);
+    ck_assert_float_eq_tol(vector_magnitude(vector_sub(s.position, pl.center)), 8.1f, 1e-3f);
+    ck_assert_int_gt(log.n[PHYSICS_CONTACT_PLANET], 0);
+    ck_assert_int_eq(log.last_other, 0);
+    vector n = vector_normalize(vector_sub(s.position, pl.center));
+    ck_assert_float_ge(vector_dot(log.last_normal, n), 0.99f);
+    physics_world_destroy(w);
+}
+END_TEST
+
+/* At circular-orbit speed, without collisions, a body keeps its distance
+ * for a whole orbit and comes back to where it started. */
+START_TEST(test_planet_orbit)
+{
+    physics_planet pl = {{0, 0, 0}, 10.0f, 12.0f, 0.4f};
+    physics_config c = planet_config(&pl, 1);
+    c.collisions = 0;
+    physics_world *w = physics_world_create(&c);
+    float r = 15.0f, mu = 12.0f * 10.0f * 10.0f;
+    float v = sqrtf(mu / r), period = 2.0f * (float)M_PI * sqrtf(r * r * r / mu);
+    int b = add_ball(w, (vector){r, 0, 0}, (vector){0, 0, v});
+    int n = (int)(period * 240.0f + 0.5f);
+    float lo = r, hi = r;
+    for (int i = 0; i < n; i++) {
+        physics_world_advance(w, 1.0f / 240.0f);
+        float d = vector_magnitude(physics_world_body_position(w, b));
+        lo = fminf(lo, d);
+        hi = fmaxf(hi, d);
+    }
+    ck_assert_float_ge(lo, r * 0.99f);
+    ck_assert_float_le(hi, r * 1.01f);
+    ck_assert_float_le(vector_magnitude(vector_sub(physics_world_body_position(w, b),
+                                                   (vector){r, 0, 0})), 0.3f);
+    physics_world_destroy(w);
+}
+END_TEST
+
+/* A ball set rolling on the surface follows it (stays on it, doesn't
+ * lose speed to grip every substep), slows by rolling friction and
+ * sleeps. */
+START_TEST(test_planet_rolling)
+{
+    physics_planet pl = {{0, 0, 0}, 14.0f, 12.0f, 0.4f};
+    physics_config c = planet_config(&pl, 1);
+    physics_world *w = physics_world_create(&c);
+    int b = add_ball(w, (vector){0, 14.1f, 0}, (vector){0, 0, 4.0f});
+    physics_world_advance(w, 1.0f / 60.0f);
+    float worst = 0.0f, travelled = 0.0f;
+    vector last = physics_world_body_position(w, b);
+    /* Rolling friction 1.5/s: 4 m/s falls to e^-1.5 * 4 = 0.9 in a second. */
+    for (int i = 0; i < 60; i++) {
+        physics_world_advance(w, 1.0f / 60.0f);
+        vector p = physics_world_body_position(w, b);
+        worst = fmaxf(worst, fabsf(vector_magnitude(p) - 14.1f));
+        travelled += vector_magnitude(vector_sub(p, last));
+        last = p;
+    }
+    ck_assert_float_le(worst, 0.01f);
+    ck_assert_float_ge(travelled, 1.6f);   /* integral of 4 e^-1.5t over 1 s = 2.07 */
+    ck_assert_float_le(travelled, 2.5f);
+    for (int i = 0; i < 600; i++) physics_world_advance(w, 1.0f / 60.0f);
+    ck_assert(physics_world_body(w, b).sleeping);
+    physics_world_destroy(w);
+}
+END_TEST
+
+/* Fast at a planet: never ends up inside it. */
+START_TEST(test_planet_no_tunnelling)
+{
+    physics_planet pl = {{0, 0, 0}, 3.0f, 10.0f, 0.4f};
+    physics_config c = planet_config(&pl, 1);
+    physics_world *w = physics_world_create(&c);
+    int b = add_ball(w, (vector){0, 0, 20}, (vector){0.2f, 0, -110.0f});
+    for (int i = 0; i < 120; i++) {
+        physics_world_advance(w, 1.0f / 60.0f);
+        ck_assert_float_ge(vector_magnitude(physics_world_body_position(w, b)), 3.1f - 1e-3f);
+    }
+    physics_world_destroy(w);
+}
+END_TEST
+
+/* Tides: a small planet next to a big one pulls a ball on the big one's
+ * surface sideways. Speed-proportional rolling friction alone only slows
+ * it to a terminal crawl; rolling resistance (pull pressing it in x k)
+ * beats a weaker sideways pull and lets it come to rest. */
+static int ends_asleep(float resistance, float seconds) {
+    physics_planet pl[2] = {{{0, 0, 0}, 14.0f, 12.0f, 0.4f}, {{0, 25, 20}, 7.0f, 9.0f, 0.4f}};
+    physics_config c = planet_config(pl, 2);
+    c.roll_resistance = resistance;
+    physics_world *w = physics_world_create(&c);
+    /* On the big planet, off to the side of the small one. */
+    vector n = vector_normalize((vector){1, 0.3f, 0});
+    int b = add_ball(w, vector_scale(n, 14.1f), (vector){0, 0, 0.5f});
+    for (int i = 0; i < (int)(seconds * 60.0f); i++) physics_world_advance(w, 1.0f / 60.0f);
+    int asleep = physics_world_body(w, b).sleeping;
+    physics_world_destroy(w);
+    return asleep;
+}
+
+START_TEST(test_planet_tide_needs_resistance)
+{
+    ck_assert(!ends_asleep(0.0f, 20.0f));
+    ck_assert(ends_asleep(0.15f, 5.0f));
+}
+END_TEST
+
 Suite *physics_suite(void) {
     Suite *s = suite_create("Physics");
 
@@ -639,6 +809,15 @@ Suite *physics_suite(void) {
     tcase_add_test(tc_box, test_push_out_boxes);
     tcase_add_test(tc_box, test_boxes_deterministic);
     suite_add_tcase(s, tc_box);
+
+    TCase *tc_planet = tcase_create("planets");
+    tcase_add_test(tc_planet, test_planet_gravity_field);
+    tcase_add_test(tc_planet, test_planet_ball_lands_and_sleeps);
+    tcase_add_test(tc_planet, test_planet_orbit);
+    tcase_add_test(tc_planet, test_planet_rolling);
+    tcase_add_test(tc_planet, test_planet_no_tunnelling);
+    tcase_add_test(tc_planet, test_planet_tide_needs_resistance);
+    suite_add_tcase(s, tc_planet);
 
     return s;
 }

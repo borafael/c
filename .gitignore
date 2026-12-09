@@ -121,6 +121,7 @@ apps/portal_mesh/portal_mesh
 apps/portal_multi/portal_multi
 apps/portal_sphere/portal_sphere
 apps/bestiary/bestiary
+apps/planetoid/planetoid
 
 # Mesh assets are Wavefront OBJ (text geometry), not compiled object files
 # — exempt from the global *.obj ignore.
@@ -131,8 +132,12 @@ libs/math/tests/check_vector
 libs/ini/tests/check_ini
 libs/physics/tests/check_physics
 libs/scene/tests/check_fbx
+libs/scene/tests/check_camera
 apps/ricochet/tests/check_highscore
 apps/ricochet/tests/check_level
+apps/planetoid/tests/check_world
+apps/planetoid/tests/check_gun
+apps/planetoid/tests/check_game
 *.trs
 
 # --- Build stamps ---
@@ -146,6 +151,7 @@ libs/raytrace/vulkan/.dirstamp
 libs/ini/tests/.dirstamp
 libs/raytrace/tests/.dirstamp
 apps/ricochet/tests/.dirstamp
+apps/planetoid/tests/.dirstamp
 
 # --- Generated SPIR-V ---
 libs/raytrace/vulkan/raytrace.spv
@@ -164,3 +170,22 @@ apps/outpost/outpost
 apps/kmeans/kmeans
 apps/ricochet/ricochet
 apps/soccer/soccer
+libs/net/tests/check_net_buf
+libs/net/tests/check_net_socket
+libs/net/tests/check_net_discovery
+libs/net/tests/check_net_peer
+libs/net/tests/.dirstamp
+libs/net/tools/netprobe
+libs/net/tools/.dirstamp
+libs/sysinfo/tests/check_sysinfo
+libs/sysinfo/tests/.dirstamp
+libs/sysinfo/tools/sysinfo
+libs/sysinfo/tools/.dirstamp
+libs/raytrace/tests/check_multi
+libs/raytrace/multi/.dirstamp
+libs/raytrace/tests/check_remote
+libs/raytrace/remote/.dirstamp
+libs/raytrace/tools/rtsplit
+libs/raytrace/tools/.dirstamp
+apps/rtworker/rtworker
+apps/rtbench/rtbench

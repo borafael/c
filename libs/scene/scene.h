@@ -511,6 +511,13 @@ typedef struct {
 
 scene_camera *scene_camera_create(vector position, vector direction);
 void          scene_camera_place(scene_camera *cam, vector position, vector direction);
+/* Like scene_camera_place, but "up" comes from up_hint instead of world
+ * +Y: for a camera standing on a sphere, or any frame that isn't level
+ * with the world. up_hint needn't be unit or perpendicular to direction;
+ * the camera's up is the part of it perpendicular to direction. When it is
+ * (nearly) parallel to direction, any perpendicular up is chosen. */
+void          scene_camera_place_up(scene_camera *cam, vector position,
+                                    vector direction, vector up_hint);
 void          scene_camera_destroy(scene_camera *cam);
 void          scene_camera_get_basis(const scene_camera *cam,
                                      vector *origin, vector *forward,

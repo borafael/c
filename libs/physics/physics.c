@@ -44,6 +44,7 @@ struct physics_world {
 
     physics_column *columns;  /* copy of config->columns */
     physics_box    *boxes;    /* copy of config->boxes */
+    physics_planet *planets;  /* copy of config->planets */
 
     /* Free-slot stack. */
     int *free_stack;
@@ -90,6 +91,7 @@ physics_config physics_default_config(void) {
     c.ground_grip         = 1.0f;
     c.ground_settle_speed = 0.0f;
     c.roll_friction       = 0.0f;
+    c.roll_resistance     = 0.0f;
     c.sleep_speed         = 0.0f;
     c.walls               = 0;
     c.wall_min_x = c.wall_min_z = -1.0f;
@@ -99,6 +101,8 @@ physics_config physics_default_config(void) {
     c.column_count        = 0;
     c.boxes               = NULL;
     c.box_count           = 0;
+    c.planets             = NULL;
+    c.planet_count        = 0;
     c.max_substep_dist    = 0.0f;
     c.min_substeps        = 1;
     c.max_substeps        = 1;
@@ -173,6 +177,17 @@ physics_world *physics_world_create(const physics_config *config) {
         w->config.box_count = 0;
     }
     w->config.boxes = w->boxes;
+    if (config->planet_count > 0 && config->planets) {
+        w->planets = malloc((size_t)config->planet_count * sizeof(*w->planets));
+        if (!w->planets) {
+            physics_world_destroy(w);
+            return NULL;
+        }
+        memcpy(w->planets, config->planets, (size_t)config->planet_count * sizeof(*w->planets));
+    } else {
+        w->config.planet_count = 0;
+    }
+    w->config.planets = w->planets;
 
     /* Seed free stack with ids in reverse so IDs are handed out 0..n. */
     for (int i = cap - 1; i >= 0; i--) {
@@ -230,6 +245,7 @@ void physics_world_destroy(physics_world *w) {
     free(w->sleeping);
     free(w->columns);
     free(w->boxes);
+    free(w->planets);
     free(w->free_stack);
     free(w->merge_list);
     free(w);
@@ -656,6 +672,76 @@ static void box_contacts(physics_world *w, int i, float h) {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* Planets                                                             */
+/* ------------------------------------------------------------------ */
+
+vector physics_world_planet_gravity(const physics_world *w, vector p) {
+    vector a = {0, 0, 0};
+    if (!w) return a;
+    for (int k = 0; k < w->config.planet_count; k++) {
+        const physics_planet *pl = &w->planets[k];
+        vector d = vector_sub(pl->center, p);
+        float dist = vector_magnitude(d);
+        if (dist < 1e-6f) continue;
+        float q = pl->radius / dist;
+        a = vector_add(a, vector_scale(d, pl->gravity * q * q / dist));
+    }
+    return a;
+}
+
+/* Sphere i against every planet: the ground's behaviour, along the
+ * surface normal. Grip only bites on a real impact (one faster than the
+ * settle speed); a ball rolling over the curve meets the surface every
+ * substep with a tiny normal speed, and gripping each of those would stop
+ * it dead. Rolling friction and sleep apply while it hugs the surface. */
+static void planet_contacts(physics_world *w, int i, float h) {
+    const physics_config *c = &w->config;
+    float r = w->radius[i];
+    for (int k = 0; k < c->planet_count; k++) {
+        const physics_planet *pl = &w->planets[k];
+        vector *p = &w->position[i], *v = &w->velocity[i];
+        vector d = vector_sub(*p, pl->center);
+        float dist = vector_magnitude(d), min = pl->radius + r;
+        if (dist >= min + 1e-3f || dist < 1e-6f) continue;
+        vector n = vector_scale(d, 1.0f / dist);
+        float vn = vector_dot(*v, n);
+        if (dist < min) {
+            *p = vector_add(pl->center, vector_scale(n, min));
+            if (vn < 0.0f) {
+                float imp = -vn;
+                vector vt = vector_sub(*v, vector_scale(n, vn));
+                float e = fminf(w->restitution[i], pl->restitution);
+                int hard = imp > c->ground_settle_speed;
+                if (hard) vt = vector_scale(vt, c->ground_grip);
+                *v = vector_add(vt, vector_scale(n, hard ? imp * e : 0.0f));
+                vn = vector_dot(*v, n);
+                report(w, PHYSICS_CONTACT_PLANET, i, k, n, imp, (imp + vn) * w->mass[i]);
+            }
+        }
+        /* Rolling: on the surface, not moving off or into it. Every planet
+         * pulls, so split the total pull into the part pressing the body
+         * in (which sets the rolling resistance) and the part along the
+         * surface (which a resting body has to resist). */
+        if (fabsf(vn) < 1e-3f) {
+            vector g = physics_world_planet_gravity(w, *p);
+            float press = -vector_dot(g, n);
+            float along = vector_magnitude(vector_sub(g, vector_scale(n, -press)));
+            float resist = press > 0.0f ? c->roll_resistance * press : 0.0f;
+            vector vt = vector_sub(*v, vector_scale(n, vn));
+            vt = vector_scale(vt, expf(-c->roll_friction * h));
+            float s = vector_magnitude(vt);
+            if (resist > 0.0f && s > 0.0f)
+                vt = vector_scale(vt, fmaxf(s - resist * h, 0.0f) / s);
+            *v = vt;
+            if (vector_dot(vt, vt) < c->sleep_speed * c->sleep_speed && along <= resist) {
+                *v = (vector){0, 0, 0};
+                w->sleeping[i] = 1;
+            }
+        }
+    }
+}
+
 /* One wall along one axis: coordinate *pc must satisfy sign * *pc <= lim. */
 static void wall_contact(physics_world *w, int i, float *pc, float *vc,
                          float lim, int sign, int which) {
@@ -756,6 +842,9 @@ static void substep(physics_world *w, float h) {
             w->velocity[i] = vector_add(w->velocity[i],
                                         vector_scale(w->acceleration[i], h));
         if (c->fall_gravity != 0.0f) w->velocity[i].y -= c->fall_gravity * h;
+        if (c->planet_count > 0)
+            w->velocity[i] = vector_add(w->velocity[i],
+                                        vector_scale(physics_world_planet_gravity(w, w->position[i]), h));
         w->position[i] = vector_add(w->position[i], vector_scale(w->velocity[i], h));
 
         if (c->bounded) reflect_body(w, i);
@@ -772,6 +861,7 @@ static void substep(physics_world *w, float h) {
         }
         column_contact(w, i);
         if (c->box_count > 0) box_contacts(w, i, h);
+        if (c->planet_count > 0) planet_contacts(w, i, h);
         kinematic_contacts(w, i);
     }
 

@@ -29,6 +29,7 @@ APPS=(
     "nbody:"
     "orb:"
     "pixelart:"
+    "planetoid:"
     "ricochet:levels"
     "rlyeh:assets"
     "room:"
