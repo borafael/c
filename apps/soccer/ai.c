@@ -103,6 +103,60 @@ float ai_intercept(const match *m, int pid, vector *at) {
     return 3.0f + flat_dist(p->pos, *at) / speed;
 }
 
+/* Where the receiver of a pass should be: the spot it was aimed at (it
+ * arrives there at PASS_ARRIVE), so long as the ball is still heading
+ * there and we can make it in time; otherwise wherever we can meet it. */
+vector ai_receive(const match *m, int pid) {
+    const player *p = &m->pl[pid];
+    const ball_t *b = &m->ball;
+    vector at;
+    ai_intercept(m, pid, &at);
+    vector to_t = flat(vector_sub(m->pass_target, b->pos));
+    float dt_ = flat_len(to_t), v = flat_len(b->vel);
+    if (b->state != BALL_FREE || v < 1.0f || dt_ < 0.5f) return at;
+    if (vector_dot(to_t, flat(b->vel)) < 0.9f * dt_ * v) return at;   /* deflected */
+    const float k = 0.55f;                                           /* ROLL_FRICTION */
+    float frac = k * dt_ / v;
+    float t_ball = frac < 0.98f ? -logf(1.0f - frac) / k : 6.0f;
+    float t_me = flat_dist(p->pos, m->pass_target) / (PLAYER_SPEED_AI * 1.3f);
+    return t_me <= t_ball + 0.2f ? m->pass_target : at;
+}
+
+/* Where a chaser runs to win the ball (`ball_at`: where the ball will be;
+ * the run itself may differ, to go round a carrier's body). */
+vector ai_chase(const match *m, int pid, vector *ball_at) {
+    const player *p = &m->pl[pid];
+    const ball_t *b = &m->ball;
+    vector at;
+    ai_intercept(m, pid, &at);
+    *ball_at = at;
+    /* Against a carrier, aim at the ball itself, a beat ahead. */
+    if (b->state != BALL_FREE) {
+        const player *c = &m->pl[b->carrier];
+        /* Cut it off: lead the run by roughly our time to get there. */
+        float lead = clampf(flat_dist(p->pos, b->pos) / PLAYER_SPEED_AI, 0.25f, 1.0f);
+        at = vector_add(b->pos, vector_scale(flat(c->vel), lead));
+        *ball_at = at;
+        /* The ball is in front of the carrier: from behind, go round
+         * its body (on our side of it) instead of into its back. */
+        vector to_at = flat(vector_sub(at, p->pos)), to_c = flat(vector_sub(c->pos, p->pos));
+        float la = flat_len(to_at);
+        if (la > 1e-3f) {
+            vector u = vector_scale(to_at, 1.0f / la);
+            float along = vector_dot(to_c, u);
+            vector perp = vector_sub(to_c, vector_scale(u, along));
+            float clear = p->radius + c->radius + 0.25f;
+            if (along > 0.0f && along < la && flat_len(perp) < clear) {
+                float pl = flat_len(perp);
+                vector side = pl > 1e-3f ? vector_scale(perp, -1.0f / pl)
+                                         : (vector){-u.z, 0, u.x};
+                at = vector_add(c->pos, vector_scale(side, clear + 0.2f));
+            }
+        }
+    }
+    return at;
+}
+
 /* Team's outfield player who reaches the ball first (and second). */
 static void chasers(match *m, int team, int *first, int *second) {
     float t1 = 1e9f, t2 = 1e9f;
@@ -376,11 +430,11 @@ void ai_think(match *m, int pid, float dt) {
 
     if (m->pass_to == pid && b->state == BALL_FREE) {
         /* A pass is coming: go and meet it. */
-        vector at;
-        ai_intercept(m, pid, &at);
+        /* A pass is coming: get to it and settle (not charging at it, which
+         * would add our speed to the ball's and knock it off us). */
+        vector at = ai_receive(m, pid);
         seek(p, at, 1.0f);
-        p->want_speed = 1.0f;
-        p->sprint = flat_dist(p->pos, at) > 3.0f;
+        p->sprint = flat_dist(p->pos, at) > 4.0f;
         return;
     }
 
@@ -414,33 +468,7 @@ void ai_think(match *m, int pid, float dt) {
     int c1, c2;
     chasers(m, p->team, &c1, &c2);
     if (pid == c1) {
-        vector at, ball_at;
-        ai_intercept(m, pid, &at);
-        ball_at = at;
-        /* Against a carrier, aim at the ball itself, a beat ahead. */
-        if (b->state != BALL_FREE) {
-            player *c = &m->pl[b->carrier];
-            /* Cut it off: lead the run by roughly our time to get there. */
-            float lead = clampf(flat_dist(p->pos, b->pos) / PLAYER_SPEED_AI, 0.25f, 1.0f);
-            at = vector_add(b->pos, vector_scale(flat(c->vel), lead));
-            ball_at = at;
-            /* The ball is in front of the carrier: from behind, go round
-             * its body (on our side of it) instead of into its back. */
-            vector to_at = flat(vector_sub(at, p->pos)), to_c = flat(vector_sub(c->pos, p->pos));
-            float la = flat_len(to_at);
-            if (la > 1e-3f) {
-                vector u = vector_scale(to_at, 1.0f / la);
-                float along = vector_dot(to_c, u);
-                vector perp = vector_sub(to_c, vector_scale(u, along));
-                float clear = p->radius + c->radius + 0.25f;
-                if (along > 0.0f && along < la && flat_len(perp) < clear) {
-                    float pl = flat_len(perp);
-                    vector side = pl > 1e-3f ? vector_scale(perp, -1.0f / pl)
-                                             : (vector){-u.z, 0, u.x};
-                    at = vector_add(c->pos, vector_scale(side, clear + 0.2f));
-                }
-            }
-        }
+        vector ball_at, at = ai_chase(m, pid, &ball_at);
         seek(p, at, 1.0f);
         p->want_speed = 1.0f;
         p->sprint = flat_dist(p->pos, at) > 6.0f;
@@ -516,6 +544,7 @@ void ai_take_restart(match *m, int pid) {
         if (best >= 0) {
             m->pass_to = best;
             m->pass_time = 0.0f;
+            m->pass_target = tgt;
         }
         return;
     }

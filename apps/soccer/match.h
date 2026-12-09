@@ -24,16 +24,20 @@
  * offside: an indirect free kick to the defenders from where it
  * happened, rivals kept back like at a corner. No offside in practice.
  *
- * Possession: a player that touches a slow enough free ball captures it
- * and dribbles it: the ball sits at their feet in the direction they face
+ * Possession: a player that touches a free ball meeting them slowly
+ * enough (relative speed up to CONTROL_SPEED: the same for everyone,
+ * whoever played it; faster ones bounce off) captures it and dribbles it: the ball sits at their feet in the direction they face
  * and swings round with them when they turn (a sharp turn leaves it
  * exposed for a moment). Any other sphere — rival or team-mate — that
  * touches the carried ball takes it.
  *
- * The goalkeeper is a bigger, slower sphere that, inside its own penalty
- * area, catches shots of any speed (field players only control slow
- * balls: hard shots bounce off them) and cannot be robbed while holding
- * the ball there. It must release within KEEPER_HOLD_MAX seconds.
+ * The goalkeeper is the same size as everyone (a little slower) but,
+ * inside its own penalty area, has hands: longer reach, catches shots up
+ * to KEEPER_CATCH (harder ones are parried) and cannot be robbed while
+ * holding the ball there. It must release within KEEPER_HOLD_MAX seconds.
+ * To cover the goal it dives: a shot about to pass out of reach makes it
+ * leap on a ballistic arc at the ball's path (keeper_reflex), then lie on
+ * the grass for a moment.
  *
  * World axes: x along the pitch (team 0 attacks +x), z across it, y up.
  * The playing surface is y = 0. */
@@ -43,7 +47,6 @@
 #define TEAM_DEFAULT    5
 
 #define PLAYER_RADIUS   0.62f
-#define KEEPER_RADIUS   0.95f
 #define BALL_RADIUS     0.28f
 
 #define SIM_HZ          120
@@ -76,6 +79,11 @@ typedef struct {
     float       slide_recover;  /* seconds of sluggishness left */
     float       slide_cooldown; /* seconds until the next slide */
     vector      slide_dir;
+
+    /* Keeper dive: in the air on a ballistic arc (vel.y), then down on
+     * the grass for a moment. */
+    int         airborne;
+    float       dive_recover;   /* seconds left getting up */
 } player;
 
 typedef enum {
@@ -142,7 +150,7 @@ typedef struct {
 
 /* Counters for headless runs and tuning. */
 typedef struct {
-    int passes, shots, steals, friendly_steals, saves, captures, slides, tackles;
+    int passes, shots, steals, friendly_steals, saves, captures, slides, tackles, dives;
     int throw_ins, corners, goal_kicks, offsides;
 } match_stats;
 
@@ -187,6 +195,8 @@ struct match {
     int          kicks;         /* ball releases so far */
     int          pass_to;       /* pid a pass is on its way to, -1 none */
     float        pass_time;     /* seconds since that pass */
+    vector       pass_target;   /* where it was aimed (to arrive at PASS_ARRIVE) */
+    float        kick_age;      /* seconds since the ball was last kicked */
     /* Dead ball (PHASE_OUT / PHASE_RESTART). */
     restart_kind restart;       /* the one pending (or last taken) */
     int          restart_team;
@@ -253,6 +263,12 @@ void ai_think(match *m, int pid, float dt);
 int  ai_pick_receiver(match *m, int pid, vector prefer, int require_open);
 /* Seconds for player `pid` to reach the free ball's path, and where. */
 float ai_intercept(const match *m, int pid, vector *at);
+/* Where an outfield player should run to win the ball: the interception
+ * point of a free ball, or a beat ahead of a carrier (going round their
+ * body when coming from behind). `ball_at` gets where the ball will be. */
+vector ai_chase(const match *m, int pid, vector *ball_at);
+/* Where the receiver of the pass on its way (match.pass_to) should be. */
+vector ai_receive(const match *m, int pid);
 /* Pass from `pid` to `to`: into the space ahead of them (a through ball)
  * when they're ahead, onside and have room, else to their feet. */
 int  ai_pass(match *m, int pid, int to);

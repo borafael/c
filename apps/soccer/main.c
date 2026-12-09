@@ -14,7 +14,10 @@
  * The command line presets those; --no-menu skips straight to the match.
  *
  * Controls
- *   WASD / arrows move        SHIFT sprint
+ *   WASD / arrows move
+ *   SHIFT         sprint; when your team doesn't have the ball, sprint
+ *                 after it on its own (the AI chaser's line: cuts off a
+ *                 carrier, meets a loose ball where it will be)
  *   J             pass (toward where you're steering; without the ball:
  *                 ask the team-mate on the ball to pass to you)
  *   SPACE         slide tackle (where you're steering): knocks the ball
@@ -82,11 +85,11 @@ static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
 
 static void print_result(const match *m) {
     const country *a = country_get(m->team[0].country), *b = country_get(m->team[1].country);
-    printf("%s %d - %d %s  (%.0f s played)  passes %d  shots %d  saves %d  steals %d (%d friendly)  slides %d (%d won it)  captures %d  throw-ins %d  corners %d  goal kicks %d  offsides %d\n",
+    printf("%s %d - %d %s  (%.0f s played)  passes %d  shots %d  saves %d  steals %d (%d friendly)  slides %d (%d won it)  captures %d  throw-ins %d  corners %d  goal kicks %d  offsides %d  dives %d\n",
            a->code, m->team[0].score, m->team[1].score, b->code, m->clock,
            m->stats.passes, m->stats.shots, m->stats.saves, m->stats.steals, m->stats.friendly_steals,
            m->stats.slides, m->stats.tackles, m->stats.captures,
-           m->stats.throw_ins, m->stats.corners, m->stats.goal_kicks, m->stats.offsides);
+           m->stats.throw_ins, m->stats.corners, m->stats.goal_kicks, m->stats.offsides, m->stats.dives);
 }
 
 static int run_headless(const options *o) {
