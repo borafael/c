@@ -40,12 +40,13 @@ docker run -d --name rt-gpu --network "$NET" "$IMAGE" \
 docker run -d --name rt-both --network "$NET" "$IMAGE" \
     "$WORKER" --name both --gpu --threads 2 --no-nice >/dev/null
 # llvmpipe compiles the shader at the first dispatch, which rtworker does
-# before listening (seconds); wait for both to say they're up.
+# before listening: a minute or two for the full compute shader. Wait for
+# both to say they're up.
 for w in $WORKERS; do
     i=0
     until docker logs "rt-$w" 2>&1 | grep -q " on port "; do
         i=$((i + 1))
-        [ "$i" -gt 120 ] && { echo "worker $w never came up:"; docker logs "rt-$w"; exit 1; }
+        [ "$i" -gt 600 ] && { echo "worker $w never came up:"; docker logs "rt-$w"; exit 1; }
         sleep 1
     done
 done

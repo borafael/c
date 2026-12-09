@@ -200,9 +200,10 @@ static void open_gpu(worker *w, char *why, size_t n) {
 }
 
 /* Render two small frames before offering anything. A GPU driver may
- * only finish compiling the shader at its first dispatch (llvmpipe takes
- * seconds), and the first band would otherwise block this thread long
- * enough for the host to give up on the connection. */
+ * only finish compiling the shader at its first dispatch (minutes on
+ * llvmpipe, and on NVIDIA until its disk cache has it), and the first
+ * band would otherwise block this thread long enough for the host to
+ * give up on the connection. */
 static double warm_up(rt_renderer *r) {
     uint64_t t0 = net_time_us();
     scene *s = bench_scene_create();
@@ -401,7 +402,8 @@ int main(int argc, char **argv) {
         snprintf(w.devices, sizeof w.devices, "CPU x%d", w.opt.threads);
     }
     if (w.gl) {
-        log_line("warming up the GPU (%s)...", w.gpu_name);
+        log_line("warming up the GPU (%s): the first start can take minutes while the "
+                 "driver compiles and caches the shader...", w.gpu_name);
         log_line("  ready in %.1f s", warm_up(w.local) / 1000.0);
     }
     w.session = rt_remote_session_create(w.local);
