@@ -19,18 +19,20 @@ Each player gets a few ratings, about 0–100:
 
 Today a ball above the player's sphere just bounces off it. Outfield players should be able to jump and head it:
 
-- **Rule:** a header zone above the sphere, around head height (the figure's head is about 1.8 m up). A ball reached there can be headed toward a target. Jumping reuses the keeper's ballistic `airborne` code (`JUMP_SPEED`) without the hands.
+- **Rule:** a header zone above the sphere, around head height (the figure's head is about 1.8 m up). A ball reached there can be headed toward a target. Jumping is a new player state (`PS_JUMP`, or `PS_AIRBORNE` with a flag), reusing the dive's ballistic arc (`JUMP_SPEED`) without the hands.
 - **Control:** when a high ball drops near you, J heads it to a team-mate and K heads it at goal. With nothing pressed, a ball in the zone could be cushioned down (the `CONTROL_SPEED` rule applied at head height).
 - **AI:** attackers go for crosses and corners in the air (where the ball will come down: `ai_intercept` with the arc), defenders head clear, and corners and chips aim at heads.
 - **Figures:** a `ACT_HEADER` clip in `anim.c` (jump, neck snap) plus `lift` while airborne.
 
 **Open:** auto-jump or a button? How strong headed shots are compared with kicks. Keepers punch instead of heading?
 
-## 3. Kick wind-up that grows with the charge
+## 3. Kick wind-up that grows with the charge — done
 
 Today `BALL_WINDUP` only swings the ball round to the kick angle (`WINDUP_REVS`), so a full-power shot leaves as quickly as a tap. Change: after K is released, add a **backswing** of about `0.06 + 0.25 × charge` seconds before the ball goes. A big shot is then readable, and a defender can block or tackle it in that gap. The figure's `WINDUP_POSE` would draw the leg back in proportion to the charge.
 
 **Open:** should passes (J) get a smaller version of it? Does the AI hold back power under pressure?
+
+**Done:** `PS_KICK`. The backswing is `match_backswing(power) = 0.04 + 0.16 × power` s, with power taken from the kick's speed (12 m/s → 0, 34 m/s → 1), so passes get a short one too. The first try (`0.06 + 0.25 × power`) cut 5-a-side goals from 31 to 21 over 6 seeds: defenders stepped into the line. The shorter one gives 33.
 
 ## 4. Rosters and player names
 
