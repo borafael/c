@@ -410,6 +410,54 @@ START_TEST(test_refused_connections)
 END_TEST
 
 /* The worker must survive anything the network hands it. */
+/* Shadow flags travel with the scene: a shadow-casting light and a
+ * material that doesn't block come out of the decoder as they went in. */
+START_TEST(test_wire_carries_shadow_flags)
+{
+    scene *s = scene_create();
+    scene_add_light(s, (scene_light){.direction = {0, 1, 0}, .intensity = 0.7f, .casts_shadows = 1});
+    scene_add_light(s, (scene_light){.direction = {1, 0, 0}, .intensity = 0.2f});
+    scene_material m = scene_material_default();
+    int plain = scene_add_material(s, m);
+    m.no_shadow = 1;
+    int ghost = scene_add_material(s, m);
+    scene_add_sphere(s, (scene_sphere){.center = {0, 1, 0}, .radius = 1, .material = ghost});
+    scene_add_plane(s, (scene_plane){.normal = {0, 1, 0}, .point = {0, 0, 0}, .material = plain});
+    scene_camera *cam = camera();
+    rt_blob_set *have = rt_blob_set_create();
+    net_wbuf blobs, fr;
+    net_wbuf_init(&blobs);
+    net_wbuf_init(&fr);
+    rt_wire_encoder enc = { have, &blobs, &fr, 1, 0, 0 };
+    rt_viewport vp = {W, H, 1.0f};
+    rt_wire_encode_frame(&enc, s, cam, &vp, 0, H, 0, -1, 0);
+
+    rt_wire_decoder *d = rt_wire_decoder_create();
+    size_t at = 0;
+    while (at < blobs.len) {
+        uint32_t len = (uint32_t)blobs.data[at] | (uint32_t)blobs.data[at + 1] << 8 |
+                       (uint32_t)blobs.data[at + 2] << 16 | (uint32_t)blobs.data[at + 3] << 24;
+        ck_assert_int_eq(rt_wire_decode_blob(d, blobs.data + at + 6, len), 0);
+        at += 6 + len;
+    }
+    rt_wire_frame out;
+    char err[128];
+    ck_assert_int_eq(rt_wire_decode_frame(d, fr.data, fr.len, &out, err, sizeof err), 0);
+    ck_assert_int_eq(out.scene->light_count, 2);
+    ck_assert_int_eq(out.scene->lights[0].casts_shadows, 1);
+    ck_assert_int_eq(out.scene->lights[1].casts_shadows, 0);
+    ck_assert_int_eq(out.scene->materials[plain].no_shadow, 0);
+    ck_assert_int_eq(out.scene->materials[ghost].no_shadow, 1);
+
+    rt_wire_decoder_destroy(d);
+    net_wbuf_free(&blobs);
+    net_wbuf_free(&fr);
+    rt_blob_set_destroy(have);
+    scene_camera_destroy(cam);
+    scene_destroy(s);
+}
+END_TEST
+
 START_TEST(test_decoder_survives_garbage)
 {
     scene *s = textured_scene();
@@ -479,6 +527,7 @@ static Suite *remote_suite(void) {
     tcase_add_test(tc, test_worker_vanishes);
     tcase_add_test(tc, test_refused_connections);
     tcase_add_test(tc, test_decoder_survives_garbage);
+    tcase_add_test(tc, test_wire_carries_shadow_flags);
     suite_add_tcase(s, tc);
     return s;
 }
