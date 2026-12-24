@@ -24,12 +24,16 @@ hover_params hover_params_default(void) {
         .ray_length    = 4.0f,
         .spring_k      = 40.0f,
         .spring_c      = 4.0f,
-        .thrust        = 22.0f,
+        .spring_prog   = 6.0f,
+        .thrust        = 18.0f,
         .air_thrust    = 0.25f,
         .brake         = 26.0f,
+        .traction      = 1.0f,
+        .climb_full    = 0.15f,   /* ~9 deg */
+        .climb_zero    = 0.50f,   /* 30 deg */
         .reverse       = 9.0f,
-        .drag_lin      = 0.10f,
-        .drag_quad     = 0.0068f,
+        .drag_lin      = 0.08f,
+        .drag_quad     = 0.0063f,
         .rough_drag    = 0.55f,
         .grip          = 3.5f,
         .rough_grip    = 2.5f,
@@ -38,7 +42,7 @@ hover_params hover_params_default(void) {
         .air_turn      = 0.35f,
         .air_level     = 6.0f,
         .ang_damp      = 2.5f,
-        .body_radius   = 0.55f,
+        .body_radius   = 0.48f,
         .restitution   = 0.15f,
         .wall_scrape   = 0.6f,
     };
@@ -88,6 +92,7 @@ static vector ang_accel(const hover_ship *s, vector torque) {
 typedef struct {
     hover_ship *s;
     const hover_params *p;
+    float dt;
     vector push;
 } contact_ctx;
 
@@ -106,7 +111,9 @@ static void on_contact(void *user, vector n, float depth, surface_kind surf) {
     if (vn >= 0) return;
     float speed = vector_magnitude(s->vel);
     if (-vn > s->impact) s->impact = -vn;
-    int wallish = fabsf(n.y) < 0.6f;
+    /* A wall is anything steep relative to the ship, not to the world:
+     * the loop's floor stands vertical halfway up. */
+    int wallish = fabsf(vector_dot(n, s->up)) < 0.6f;
     if (wallish || surf == SURF_WALL) s->hit_wall = 1;
 
     vector vt = vector_sub(s->vel, vector_scale(n, vn));
@@ -115,14 +122,15 @@ static void on_contact(void *user, vector n, float depth, surface_kind surf) {
     if (keep < 0) keep = 0;
     s->vel = vector_add(vector_scale(vt, keep), vector_scale(n, -vn * p->restitution));
 
-    /* Glancing wall hits turn the nose along the wall a little, so a
-     * scrape feels like being guided, not snagged. */
+    /* Scraping a wall turns the nose along it (a rate, applied while in
+     * contact), so a scrape feels like being guided, not snagged. Only
+     * about the ship's own up: a wall never flips you. */
     if (wallish && speed > 2.0f) {
         vector along_wall = vector_sub(s->fwd, vector_scale(n, vector_dot(s->fwd, n)));
         if (vector_magnitude(along_wall) > 1e-3f) {
             along_wall = vector_normalize(along_wall);
-            vector axis = vector_cross(s->fwd, along_wall);
-            s->omega = vector_add(s->omega, vector_scale(axis, 4.0f * (1.0f - steep)));
+            float yaw = vector_dot(vector_cross(s->fwd, along_wall), s->up);
+            s->omega = vector_add(s->omega, vector_scale(s->up, yaw * 40.0f * cx->dt));
         }
     }
 }
@@ -132,6 +140,7 @@ void hover_step(hover_ship *s, const hover_params *p, course *c,
     vector lin = {0, -p->gravity, 0};
     vector torque = {0, 0, 0};
     vector down = vector_scale(s->up, -1.0f);
+    float load = 0;   /* total spring push this step, m/s^2 */
 
     /* ---- hover springs ---- */
     s->contacts = 0;
@@ -147,9 +156,14 @@ void hover_step(hover_ship *s, const hover_params *p, course *c,
         s->contacts++;
         if (h.surface == SURF_ROAD) s->on_road++;
         vector vpoint = vector_add(s->vel, vector_cross(s->omega, arm));
-        float f = p->spring_k * (p->rest_height - h.t) - p->spring_c * vector_dot(vpoint, s->up);
+        /* Progressive: stiffer as it compresses, so the ~10 g at the
+         * bottom of the loop doesn't bottom the ship out. */
+        float x = p->rest_height - h.t;
+        float f = p->spring_k * x * (1.0f + p->spring_prog * x * x)
+                - p->spring_c * vector_dot(vpoint, s->up);
         if (f <= 0) continue;
         f *= facing;
+        load += f;
         vector F = vector_scale(s->up, f);
         lin = vector_add(lin, F);
         torque = vector_add(torque, vector_cross(arm, F));
@@ -166,6 +180,23 @@ void hover_step(hover_ship *s, const hover_params *p, course *c,
     if (in.throttle >= 0)    a_fwd = in.throttle * p->thrust;
     else if (vf > 0.5f)      a_fwd = in.throttle * p->brake;
     else                     a_fwd = in.throttle * p->reverse;
+    /* The fans can't climb: forward thrust fades out between climb_full
+     * and climb_zero (sine of the nose's climb angle). Road slopes stay
+     * under climb_full; the loop's rising half runs on momentum alone,
+     * which is what makes it a speed test. Braking isn't affected. */
+    if (a_fwd > 0) {
+        float climb = s->fwd.y;
+        float k = (p->climb_zero - climb) / (p->climb_zero - p->climb_full);
+        a_fwd *= k < 0 ? 0 : (k > 1 ? 1 : k);
+    }
+    /* Traction: drive and brake force can't exceed traction * load, like
+     * tyres. On flat ground load ~ g, so this never bites; high on the
+     * loop at low speed the springs barely press and thrust fades. */
+    if (s->contacts) {
+        float limit = p->traction * load;
+        if (a_fwd > limit) a_fwd = limit;
+        if (a_fwd < -limit) a_fwd = -limit;
+    }
     lin = vector_add(lin, vector_scale(s->fwd, a_fwd * ctrl));
 
     s->vel = vector_add(s->vel, vector_scale(lin, dt));
@@ -209,7 +240,7 @@ void hover_step(hover_ship *s, const hover_params *p, course *c,
 
     /* ---- body collisions ---- */
     for (int b = 0; b < BODY_SPHERES; b++) {
-        contact_ctx cx = { s, p, {0, 0, 0} };
+        contact_ctx cx = { s, p, dt, {0, 0, 0} };
         vector center = vector_add(s->pos, to_world(s, BODY_LOCAL[b]));
         if (course_sphere_contacts(c, center, p->body_radius, on_contact, &cx))
             s->pos = vector_add(s->pos, cx.push);

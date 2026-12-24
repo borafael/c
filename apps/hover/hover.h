@@ -29,9 +29,13 @@ typedef struct {
     float ray_length;     /* how far down the hover rays look */
     float spring_k;       /* per point, accel per metre of compression */
     float spring_c;       /* per point, damping per m/s */
+    float spring_prog;    /* progressive term: force *= 1 + prog * x^2 */
     float thrust;         /* m/s^2 at full throttle, on the ground */
     float air_thrust;     /* fraction of thrust while airborne */
     float brake;          /* m/s^2 when braking forwards */
+    float traction;       /* drive/brake limit per unit of spring load */
+    float climb_full;     /* thrust is full up to this climb (sin angle) */
+    float climb_zero;     /* ... and gone from this one */
     float reverse;        /* m/s^2 reversing */
     float drag_lin;       /* per second */
     float drag_quad;      /* per metre */

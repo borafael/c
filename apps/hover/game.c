@@ -41,7 +41,8 @@ static void track_progress(game *g) {
     int prev = g->progress;
     int now = course_nearest(c, g->ship.pos, prev, 25);
     g->progress = now;
-    if (g->ship.on_road >= 2) g->last_road = now;
+    /* Respawn only onto flat road: never onto the loop's ceiling. */
+    if (g->ship.on_road >= 2 && !c->in_loop[now] && c->up[now].y > 0.95f) g->last_road = now;
 
     int quarter = c->n / GAME_CHECKPOINTS;
     for (int k = 1; k < GAME_CHECKPOINTS; k++) {
@@ -86,8 +87,9 @@ void game_update(game *g, hover_input in, float frame_dt) {
 
     /* Upside down, or stuck (throttle on, not moving), for a while: put
      * the ship back on the road. Falling off the map does it at once. */
-    int upset = s->up.y < 0.2f && s->air_time == 0.0f;
-    upset |= s->up.y < -0.2f;
+    /* (Upside down at speed is just the loop.) */
+    int slow = vector_magnitude(s->vel) < 6.0f;
+    int upset = slow && ((s->up.y < 0.2f && s->air_time == 0.0f) || s->up.y < -0.2f);
     int stuck = fabsf(in.throttle) > 0.5f && vector_magnitude(s->vel) < 1.0f;
     if (upset || stuck) g->upset_time += frame_dt;
     else g->upset_time = 0;
@@ -100,23 +102,38 @@ hover_input game_bot_input(const game *g) {
     float speed = vector_magnitude(s->vel);
     int look = 10 + (int)(speed * 0.45f);
     int ti = (g->progress + look) % c->n;
-    vector to = vector_sub(c->pos[ti], s->pos);
-    to.y = 0;
-    vector f = s->fwd;
-    f.y = 0;
     hover_input in = {1.0f, 0.0f};
-    if (vector_magnitude(to) < 1e-3f || vector_magnitude(f) < 1e-3f) return in;
+    if (c->in_loop[g->progress]) {
+        /* In the loop: hold the centre of the road. Sideways offset and
+         * heading error both measured against the road's own frame. */
+        int p = g->progress;
+        vector rr = vector_normalize(vector_cross(c->up[p], c->tangent[p]));
+        float e = vector_dot(vector_sub(s->pos, c->pos[p]), rr);
+        float h = vector_dot(s->fwd, rr);
+        float st = -(0.12f * e + 3.0f * h);
+        in.steer = st > 1 ? 1 : (st < -1 ? -1 : st);
+        return in;
+    }
+    /* Work in the ship's own plane (the loop turns "flat" on its side). */
+    vector up = s->up;
+    vector to = vector_sub(c->pos[ti], s->pos);
+    to = vector_sub(to, vector_scale(up, vector_dot(to, up)));
+    if (vector_magnitude(to) < 1e-3f) return in;
     to = vector_normalize(to);
-    f = vector_normalize(f);
+    vector f = s->fwd;
     /* Angle from heading to target, positive = target to the right
-     * (right = up x fwd, so cross(f, to).y > 0 means right). */
-    float ang = atan2f(vector_cross(f, to).y, vector_dot(f, to));
+     * (right = up x fwd, so cross(f, to) . up > 0 means right). */
+    float ang = atan2f(vector_dot(vector_cross(f, to), up), vector_dot(f, to));
     /* Counter-steer against sideways slide. */
     float vlat = vector_dot(s->vel, s->right);
     float steer = ang * 2.8f - vlat * 0.04f;
     if (steer > 1) steer = 1;
     if (steer < -1) steer = -1;
     in.steer = steer;
+    /* Never lift near or in the loop: it needs the speed. */
+    int loop_ahead = 0;
+    for (int k = 0; k <= 60; k += 5) loop_ahead |= c->in_loop[(g->progress + k) % c->n];
+    if (loop_ahead) return in;
     if (fabsf(ang) > 0.6f && speed > 20.0f) in.throttle = -0.3f;
     else if (fabsf(ang) > 0.35f) in.throttle = 0.5f;
     return in;

@@ -50,6 +50,9 @@ int render_init(render_state *r, const course *c) {
     look_mat[LOOK_PILLAR]     = mat(s, SC(150, 148, 140), SC(115, 112, 108), SCENE_TEX_NOISE, 0.8f, 0.0f, 0, 0);
     look_mat[LOOK_HILL]       = mat(s, SC(78, 128, 52), SC(52, 96, 40), SCENE_TEX_NOISE, 4.0f, 0.0f, 0, 0);
     look_mat[LOOK_ROCK]       = mat(s, SC(120, 110, 98), SC(70, 64, 58), SCENE_TEX_CRACKS, 1.2f, 0.0f, 0, 0);
+    /* The loop is 1 m facets: reflections would band at every edge. */
+    look_mat[LOOK_LOOP]       = mat(s, SC(70, 74, 88), SC(52, 56, 68), SCENE_TEX_NOISE, 0.8f, 0.0f, 0, 0);
+    look_mat[LOOK_RAIL]       = mat(s, SC(200, 205, 215), SC(0, 0, 0), SCENE_TEX_NONE, 1, 0.55f, 0, 0);
     look_mat[LOOK_BARRIER]    = mat(s, SC(220, 70, 40), SC(240, 240, 240), SCENE_TEX_STRIPES, 3.0f, 0.0f, 0, 0);
 
     for (int i = 0; i < c->solid_count; i++) {
@@ -154,19 +157,25 @@ void render_update(render_state *r, const game *g, hover_input in, float dt) {
     const hover_ship *sh = &g->ship;
     pose_ship(r, sh, in.throttle);
 
-    /* Chase cam on the flat heading (no roll: the horizon stays put
-     * while the ship banks, pitches and tumbles). */
-    vector head = sh->fwd;
-    head.y = 0;
+    /* Chase cam. Its up follows the ship's up while the ship is on a
+     * surface (so it rolls round the loop with you) and eases back to
+     * world up in the air, so a fall off the loop reads as a fall. */
+    vector world_up = {0, 1, 0};
+    vector up_target = sh->contacts ? sh->up : world_up;
+    if (!r->cam_ready || dt <= 0) r->cam_up = up_target;
+    else r->cam_up = vector_normalize(vector_add(r->cam_up,
+                     vector_scale(vector_sub(up_target, r->cam_up), 1.0f - expf(-5.0f * dt))));
+    vector cu = r->cam_up;
+    vector head = vector_sub(sh->fwd, vector_scale(cu, vector_dot(sh->fwd, cu)));
     if (vector_magnitude(head) < 0.2f) {
         head = vector_sub(r->cam_look, r->cam_pos);
-        head.y = 0;
+        head = vector_sub(head, vector_scale(cu, vector_dot(head, cu)));
     }
     head = vector_normalize(head);
     float z = r->cam_zoom;
     vector want = vector_add(sh->pos, vector_add(vector_scale(head, -7.0f * z),
-                                                 (vector){0, 2.6f * z, 0}));
-    vector look = vector_add(sh->pos, vector_add(vector_scale(head, 6.0f), (vector){0, 0.7f, 0}));
+                                                 vector_scale(cu, 2.6f * z)));
+    vector look = vector_add(sh->pos, vector_add(vector_scale(head, 6.0f), vector_scale(cu, 0.7f)));
     if (!r->cam_ready || dt <= 0) {
         r->cam_pos = want;
         r->cam_look = look;
@@ -176,14 +185,14 @@ void render_update(render_state *r, const game *g, hover_input in, float dt) {
         r->cam_pos = vector_add(r->cam_pos, vector_scale(vector_sub(want, r->cam_pos), k));
         r->cam_look = vector_add(r->cam_look, vector_scale(vector_sub(look, r->cam_look), kl));
     }
-    /* Keep the camera above whatever is right under it. */
-    course_hit h = course_raycast(g->c, vector_add(r->cam_pos, (vector){0, 0.5f, 0}),
-                                  (vector){0, -1, 0}, 3.0f);
-    if (h.t >= 0 && h.t < 1.3f) r->cam_pos.y += 1.3f - h.t;
+    /* Keep the camera off whatever surface is under it (in its own down). */
+    vector cdown = vector_scale(cu, -1.0f);
+    course_hit h = course_raycast(g->c, vector_add(r->cam_pos, vector_scale(cu, 0.5f)), cdown, 3.0f);
+    if (h.t >= 0 && h.t < 1.3f) r->cam_pos = vector_add(r->cam_pos, vector_scale(cu, 1.3f - h.t));
 
     vector dir = vector_sub(r->cam_look, r->cam_pos);
     if (vector_magnitude(dir) < 1e-3f) dir = head;
-    scene_camera_place(r->cam, r->cam_pos, vector_normalize(dir));
+    scene_camera_place_up(r->cam, r->cam_pos, vector_normalize(dir), cu);
 }
 
 static void fmt_time(char *buf, size_t n, float t) {

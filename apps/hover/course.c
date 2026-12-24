@@ -9,23 +9,33 @@
 /* ---------------------------------------------------------------------
  * Layout
  *
- * A figure eight: the start straight runs east along z = 0 at ground
- * level; the east lobe turns left (270 deg) over a crest; the road then
- * runs south along x = 0 on a bridge 7 m up, over the start straight;
- * the west lobe turns right (270 deg) back onto the start.
+ * A figure eight: the start straight runs east at ground level; the east
+ * lobe turns left (270 deg) over a crest; the road then runs south along
+ * x = 0 on a bridge 7 m up, over the start straight; the west lobe turns
+ * right (270 deg) back onto the start.
  *
- * Control points are (x, y, z); y is the road surface height above the
- * ground. Spacing ~35 m keeps uniform Catmull-Rom well behaved.
+ * The start line is on the east end of the start straight; the lap ends
+ * with the west half of it, which goes through a vertical loop.
+ * The loop is a helix: you enter at z = +LOOP_SHIFT/2 and leave at
+ * z = -LOOP_SHIFT/2, so the straight is offset on either side of it.
+ *
+ * Control points are (x, y, z, flag); y is the road surface height above
+ * the ground. flag 1 marks the segment from that point to the next as the
+ * loop (entry point, exit point). Spacing ~35 m keeps uniform Catmull-Rom
+ * well behaved.
  * ------------------------------------------------------------------- */
-static const float CTRL[][3] = {
-    { -70, 0.0f,   0 }, { -35, 0.0f,   0 }, {   0, 0.0f,   0 },
-    {  35, 0.0f,   0 }, {  70, 0.0f,   0 },
-    { 100, 1.5f,  12 }, { 108, 4.0f,  45 }, {  88, 2.0f,  78 },
-    {  52, 0.0f,  96 }, {  18, 0.0f,  92 },
-    {   0, 2.0f,  62 }, {   0, 5.5f,  30 }, {   0, 7.0f,   0 },
-    {   0, 5.5f, -30 }, {   0, 2.0f, -62 },
-    { -18, 0.0f, -92 }, { -52, 0.0f, -96 }, { -88, 0.0f, -78 },
-    {-108, 0.0f, -45 }, {-100, 0.0f, -12 },
+#define LOOP_SHIFT 16.0f
+#define LOOP_X    -55.0f
+static const float CTRL[][4] = {
+    {  40, 0.0f,  -8, 0 }, {  70, 0.0f,  -5, 0 },
+    { 100, 1.5f,  12, 0 }, { 108, 4.0f,  45, 0 }, {  88, 2.0f,  78, 0 },
+    {  52, 0.0f,  96, 0 }, {  18, 0.0f,  92, 0 },
+    {   0, 2.0f,  62, 0 }, {   0, 5.5f,  30, 0 }, {   0, 7.0f,   0, 0 },
+    {   0, 5.5f, -30, 0 }, {   0, 2.0f, -62, 0 },
+    { -18, 0.0f, -92, 0 }, { -52, 0.0f, -96, 0 }, { -88, 0.0f, -78, 0 },
+    {-110, 0.0f, -45, 0 }, {-112, 0.0f, -10, 0 },
+    { -85, 0.0f,   8, 0 }, { LOOP_X, 0.0f, 8, 1 }, { LOOP_X, 0.0f, -8, 0 },
+    { -25, 0.0f,  -8, 0 }, {  10, 0.0f,  -8, 0 },
 };
 #define CTRL_N ((int)(sizeof(CTRL) / sizeof(CTRL[0])))
 
@@ -33,15 +43,18 @@ static const float CTRL[][3] = {
  * road never coincides with the ground plane. */
 #define ROAD_LIFT      0.12f
 #define ROAD_THICK     0.60f
-#define ROAD_SEG       4        /* samples per road slab */
+#define ROAD_SEG       4        /* samples per road slab (1 in the loop) */
 #define CURB_W         0.9f
 #define CURB_H         0.06f
+#define RAIL_H         1.0f
 
 static vector V(float x, float y, float z) { return (vector){x, y, z}; }
+static int wrap_ctrl(int i) { return ((i % CTRL_N) + CTRL_N) % CTRL_N; }
 static vector ctrl(int i) {
-    i = ((i % CTRL_N) + CTRL_N) % CTRL_N;
+    i = wrap_ctrl(i);
     return V(CTRL[i][0], CTRL[i][1], CTRL[i][2]);
 }
+static int is_loop_seg(int i) { return CTRL[wrap_ctrl(i)][3] != 0; }
 
 static vector catmull(vector p0, vector p1, vector p2, vector p3, float t) {
     float t2 = t * t, t3 = t2 * t;
@@ -55,17 +68,53 @@ static vector catmull(vector p0, vector p1, vector p2, vector p3, float t) {
     return r;
 }
 
-/* Dense polyline, then resample at uniform arc length. */
+static float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
+
+enum { DENSE_PER = 200, DENSE_LOOP = 600 };
+#define DENSE_MAX (CTRL_N * DENSE_PER + DENSE_LOOP + 1)
+
+/* Dense polyline (positions, up hints, loop flags), then resample at
+ * uniform arc length. */
 static void build_centerline(course *c) {
-    enum { DENSE_PER = 200 };
-    static vector dense[CTRL_N * DENSE_PER + 1];
-    static float  cum[CTRL_N * DENSE_PER + 1];
+    static vector dense[DENSE_MAX], dup[DENSE_MAX];
+    static unsigned char dloop[DENSE_MAX];
+    static float  cum[DENSE_MAX];
     int nd = 0;
-    for (int i = 0; i < CTRL_N; i++)
-        for (int k = 0; k < DENSE_PER; k++)
-            dense[nd++] = catmull(ctrl(i - 1), ctrl(i), ctrl(i + 1), ctrl(i + 2),
-                                  (float)k / DENSE_PER);
+    for (int i = 0; i < CTRL_N; i++) {
+        vector p1 = ctrl(i), p2 = ctrl(i + 1);
+        if (is_loop_seg(i)) {
+            /* Entry heading = from the previous point to the entry. */
+            vector fwd = vector_sub(p1, ctrl(i - 1));
+            fwd.y = 0;
+            fwd = vector_normalize(fwd);
+            vector shift = vector_sub(p2, p1);   /* sideways, entry -> exit */
+            const float R = COURSE_LOOP_RADIUS;
+            for (int k = 0; k < DENSE_LOOP; k++) {
+                float th = 2.0f * (float)M_PI * k / DENSE_LOOP;
+                vector p = vector_add(p1, vector_scale(fwd, R * sinf(th)));
+                p.y += R * (1.0f - cosf(th));
+                p = vector_add(p, vector_scale(shift, smooth((float)k / DENSE_LOOP)));
+                dense[nd] = p;
+                dup[nd] = vector_add(vector_scale(fwd, -sinf(th)), V(0, cosf(th), 0));
+                dloop[nd] = 1;
+                nd++;
+            }
+            continue;
+        }
+        /* Neighbours of the loop are mirrored so the road meets the loop
+         * heading straight along it. */
+        vector p0 = is_loop_seg(i - 1) ? vector_sub(p1, vector_sub(p2, p1)) : ctrl(i - 1);
+        vector p3 = is_loop_seg(i + 1) ? vector_add(p2, vector_sub(p2, p1)) : ctrl(i + 2);
+        for (int k = 0; k < DENSE_PER; k++) {
+            dense[nd] = catmull(p0, p1, p2, p3, (float)k / DENSE_PER);
+            dup[nd] = V(0, 1, 0);
+            dloop[nd] = 0;
+            nd++;
+        }
+    }
     dense[nd] = dense[0];
+    dup[nd] = dup[0];
+    dloop[nd] = dloop[0];
     cum[0] = 0;
     for (int i = 1; i <= nd; i++)
         cum[i] = cum[i - 1] + vector_magnitude(vector_sub(dense[i], dense[i - 1]));
@@ -81,14 +130,21 @@ static void build_centerline(course *c) {
         float seg = cum[j + 1] - cum[j];
         float f = seg > 0 ? (s - cum[j]) / seg : 0;
         vector p = vector_add(dense[j], vector_scale(vector_sub(dense[j + 1], dense[j]), f));
-        p.y += ROAD_LIFT;
-        c->pos[i] = p;
+        vector u = vector_normalize(vector_add(vector_scale(dup[j], 1.0f - f),
+                                               vector_scale(dup[j + 1], f)));
+        c->pos[i] = vector_add(p, vector_scale(u, ROAD_LIFT));
+        c->up[i] = u;
+        c->in_loop[i] = dloop[j] || dloop[j + 1];
     }
     c->n = n;
     c->length = total;
     for (int i = 0; i < n; i++) {
         vector d = vector_sub(c->pos[(i + 1) % n], c->pos[(i + n - 1) % n]);
-        c->tangent[i] = vector_normalize(d);
+        vector t = vector_normalize(d);
+        c->tangent[i] = t;
+        /* Make up exactly perpendicular to the tangent. */
+        vector r = vector_normalize(vector_cross(c->up[i], t));
+        c->up[i] = vector_cross(t, r);
     }
 }
 
@@ -140,7 +196,7 @@ static scene_box frame_box(vector top_center, vector right, vector up, vector fw
 
 static void road_frame(const course *c, int i, vector *right, vector *up, vector *fwd) {
     vector f = c->tangent[i % c->n];
-    vector r = vector_normalize(vector_cross(V(0, 1, 0), f));
+    vector r = vector_normalize(vector_cross(c->up[i % c->n], f));
     *fwd = f; *right = r; *up = vector_cross(f, r);
 }
 
@@ -157,36 +213,54 @@ static int clear_of_low_road(const course *c, vector p, float max_y, float clear
 static void build_road(course *c) {
     const float hw = COURSE_ROAD_WIDTH * 0.5f;
     int seg_idx = 0;
-    for (int i = 0; i < c->n; i += ROAD_SEG, seg_idx++) {
-        int i1 = i + ROAD_SEG;
+    for (int i = 0; i < c->n; seg_idx++) {
+        int loop = c->in_loop[i];
+        int step = loop ? 1 : ROAD_SEG;
+        if (!loop) {   /* don't let a 4-sample slab run into the loop */
+            while (step > 1 && c->in_loop[(i + step) % c->n]) step--;
+        }
+        int i1 = i + step;
+        if (i1 > c->n) i1 = c->n;
         vector p0 = c->pos[i], p1 = c->pos[i1 % c->n];
         vector mid = vector_scale(vector_add(p0, p1), 0.5f);
         vector chord = vector_sub(p1, p0);
         float len = vector_magnitude(chord);
         vector fwd = vector_normalize(chord);
-        vector right = vector_normalize(vector_cross(V(0, 1, 0), fwd));
+        vector uh = vector_add(c->up[i], c->up[i1 % c->n]);
+        vector right = vector_normalize(vector_cross(uh, fwd));
         vector up = vector_cross(fwd, right);
         /* Overlap neighbours by the outer-edge wedge gap in bends. */
         vector ta = c->tangent[i], tb = c->tangent[i1 % c->n];
         float turn = acosf(fminf(1.0f, fmaxf(-1.0f, vector_dot(ta, tb))));
-        float extra = hw * turn * 0.5f + 0.25f;
+        float extra = loop ? 0.05f : hw * turn * 0.5f + 0.25f;
         float half_len = len * 0.5f + extra;
 
         add_box(c, frame_box(mid, right, up, fwd, V(hw, ROAD_THICK * 0.5f, half_len)),
-                SURF_ROAD, i == 0 ? LOOK_START : LOOK_ROAD);
+                SURF_ROAD, i == 0 ? LOOK_START : loop ? LOOK_LOOP : LOOK_ROAD);
 
-        /* Curbs: thin strips on both edges, alternating red / white. */
-        solid_look curb = (seg_idx & 1) ? LOOK_CURB_RED : LOOK_CURB_WHITE;
-        for (int side = -1; side <= 1; side += 2) {
-            vector top = vector_add(mid, vector_scale(right, side * (hw - CURB_W * 0.5f)));
-            top = vector_add(top, vector_scale(up, CURB_H));
-            add_box(c, frame_box(top, right, up, fwd,
-                                 V(CURB_W * 0.5f, (ROAD_THICK + CURB_H) * 0.5f, len * 0.5f)),
-                    SURF_ROAD, curb);
+        if (loop) {
+            /* Rails on both edges guide you round; they can't hold you up. */
+            for (int side = -1; side <= 1; side += 2) {
+                vector top = vector_add(mid, vector_scale(right, side * (hw + 0.25f)));
+                top = vector_add(top, vector_scale(up, RAIL_H));
+                add_box(c, frame_box(top, right, up, fwd,
+                                     V(0.25f, (RAIL_H + ROAD_THICK) * 0.5f, half_len)),
+                        SURF_WALL, LOOK_RAIL);
+            }
+        } else {
+            /* Curbs: thin strips on both edges, alternating red / white. */
+            solid_look curb = (seg_idx & 1) ? LOOK_CURB_RED : LOOK_CURB_WHITE;
+            for (int side = -1; side <= 1; side += 2) {
+                vector top = vector_add(mid, vector_scale(right, side * (hw - CURB_W * 0.5f)));
+                top = vector_add(top, vector_scale(up, CURB_H));
+                add_box(c, frame_box(top, right, up, fwd,
+                                     V(CURB_W * 0.5f, (ROAD_THICK + CURB_H) * 0.5f, len * 0.5f)),
+                        SURF_ROAD, curb);
+            }
         }
 
         /* Pillars under raised road, where they don't stand on lower road. */
-        if (mid.y > 3.0f && seg_idx % 5 == 0) {
+        if (!loop && mid.y > 3.0f && seg_idx % 5 == 0) {
             for (int side = -1; side <= 1; side += 2) {
                 vector base = vector_add(mid, vector_scale(right, side * (hw - 1.2f)));
                 float top_y = base.y - ROAD_THICK;
@@ -197,6 +271,7 @@ static void build_road(course *c) {
                 add_box(c, b, SURF_WALL, LOOK_PILLAR);
             }
         }
+        i = i1;
     }
 }
 
@@ -222,7 +297,7 @@ static void build_scenery(course *c) {
     /* Infield hills: big spheres mostly underground. Drivable shortcuts,
      * but rough (slow) surface. */
     add_sphere(c, V(55, -32, 45), 40, SURF_ROUGH, LOOK_HILL);
-    add_sphere(c, V(-55, -32, -48), 40, SURF_ROUGH, LOOK_HILL);
+    add_sphere(c, V(-60, -32, -50), 40, SURF_ROUGH, LOOK_HILL);
     add_sphere(c, V(-60, -60, 70), 70, SURF_ROUGH, LOOK_HILL);
     add_sphere(c, V(70, -60, -75), 70, SURF_ROUGH, LOOK_HILL);
 
@@ -293,8 +368,8 @@ int course_build(course *c) {
     c->map_min = V(-140, 0, -130);
     c->map_max = V(140, 0, 130);
     build_road(c);
-    /* Kicker on the start straight, after the bridge (start is x = -70). */
-    add_kicker(c, 85, 6.0f, 0.12f, 8.0f);
+    /* Kicker on the start straight, just past the bridge. */
+    add_kicker(c, course_nearest(c, V(15, ROAD_LIFT, -8), -1, 0), 6.0f, 0.12f, 8.0f);
     build_scenery(c);
     return build_grid(c);
 }

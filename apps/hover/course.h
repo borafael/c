@@ -9,9 +9,16 @@
  * what you see is exactly what you drive on.
  *
  * The road follows a closed centerline (Catmull-Rom through hand-placed
- * control points, resampled every COURSE_SAMPLE_STEP metres). The
- * centerline does NOT constrain the ship: it only answers "how far round
- * the lap are you" (progress, laps, respawn point, the bot's line). */
+ * control points, resampled every COURSE_SAMPLE_STEP metres).
+ *
+ * A vertical loop sits on the start straight. Nothing holds you to it
+ * but speed: at the top you need v^2/R >= g, or you fall off the ceiling.
+ * It's a helix: the exit is shifted sideways (LOOP_SHIFT) from the entry
+ * so the two roads don't overlap at the bottom.
+ *
+ * The centerline does NOT constrain the ship: it only answers "how far
+ * round the lap are you" (progress, laps, respawn point, the bot's
+ * line). */
 
 #include "vector.h"
 #include "scene.h"
@@ -21,6 +28,7 @@
 #define COURSE_MAX_SAMPLES 2048
 #define COURSE_MAX_SOLIDS  1024
 #define COURSE_GRID_CELL    12.0f
+#define COURSE_LOOP_RADIUS  13.0f
 
 typedef enum {
     SURF_ROUGH = 0,   /* grass, dirt, hills: drivable, slow */
@@ -36,7 +44,7 @@ typedef enum {
 /* What a solid is for the renderer (its material); physics ignores it. */
 typedef enum {
     LOOK_ROAD = 0, LOOK_CURB_RED, LOOK_CURB_WHITE, LOOK_KICKER,
-    LOOK_PILLAR, LOOK_HILL, LOOK_ROCK, LOOK_BARRIER, LOOK_START,
+    LOOK_PILLAR, LOOK_HILL, LOOK_ROCK, LOOK_BARRIER, LOOK_START, LOOK_RAIL, LOOK_LOOP,
     LOOK_COUNT
 } solid_look;
 
@@ -53,6 +61,9 @@ typedef struct {
     /* Centerline, uniformly resampled, closed (sample n wraps to 0). */
     vector pos[COURSE_MAX_SAMPLES];     /* road surface at the centre */
     vector tangent[COURSE_MAX_SAMPLES]; /* unit, 3D */
+    vector up[COURSE_MAX_SAMPLES];      /* road surface normal (unit): world
+                                         * up on flat road, radial in the loop */
+    unsigned char in_loop[COURSE_MAX_SAMPLES];
     int    n;
     float  length;                      /* n * COURSE_SAMPLE_STEP */
 

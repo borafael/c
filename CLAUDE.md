@@ -91,7 +91,13 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   interlaced 320x240 + chromatic/vignette/grain postfx
 │   ├── hover/            # Hovercraft racer with real gravity (world-space
 │   │                     #   physics, not a spline rail). Ground everywhere;
-│   │                     #   a figure-8 road with a bridge, crest and kicker.
+│   │                     #   a figure-8 road with a bridge, crest, kicker
+│   │                     #   and a helical vertical loop (exit shifted
+│   │                     #   sideways; per-sample road up in course.up[]).
+│   │                     #   Loop is a pure speed test: thrust fades on
+│   │                     #   climbs over ~9-30 deg (climb_full/zero) and is
+│   │                     #   traction-limited by spring load, so below
+│   │                     #   ~90 km/h entry you stall near the top and fall.
 │   │                     #   Ship = rigid body on 4 ray-cast springs into the
 │   │                     #   same primitives the raytracer draws (course.c
 │   │                     #   uses rt_intersect_box/sphere + an XZ grid), so

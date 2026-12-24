@@ -57,7 +57,8 @@ END_TEST
  * ground below, upright, and keep going. */
 START_TEST(test_falls_off_bridge) {
     int top = 0;
-    for (int i = 0; i < C.n; i++) if (C.pos[i].y > C.pos[top].y) top = i;
+    for (int i = 0; i < C.n; i++)
+        if (!C.in_loop[i] && C.pos[i].y > C.pos[top].y) top = i;
     ck_assert_float_gt(C.pos[top].y, 6.0f);
     hover_params p = hover_params_default();
     hover_ship s;
@@ -65,7 +66,8 @@ START_TEST(test_falls_off_bridge) {
     hover_place(&s, vector_add(C.pos[top], (vector){0, 1.1f, 0}), side);
     float min_air = 0;
     float acc = 0;
-    for (int f = 0; f < 4 * 60; f++) {
+    /* 3 s: lands on the grass well short of anything else. */
+    for (int f = 0; f < 3 * 60; f++) {
         hover_advance(&s, &p, &C, (hover_input){1, 0}, 1.0f / 60, &acc);
         if (s.air_time > min_air) min_air = s.air_time;
     }
@@ -97,6 +99,41 @@ START_TEST(test_rough_is_slower_than_road) {
     run(&rough, &p, (hover_input){1, 0}, 2.5f);
     ck_assert_int_eq(rough.on_road, 0);
     ck_assert_float_gt(vector_magnitude(road.vel), 1.3f * vector_magnitude(rough.vel));
+}
+END_TEST
+
+/* Enter the loop at speed v with the bot steering. Returns 1 if the ship
+ * came off the surface inside the loop, 0 if it went round. */
+static int loop_falls(float v, float *top) {
+    int a = -1, b = -1;
+    for (int i = 0; i < C.n; i++) if (C.in_loop[i]) { if (a < 0) a = i; b = i; }
+    ck_assert_int_gt(b - a, 60);
+    game g;
+    game_init(&g, &C);
+    int s0 = a - 12;
+    hover_place(&g.ship, vector_add(C.pos[s0], (vector){0, 1.1f, 0}), C.tangent[s0]);
+    g.ship.vel = vector_scale(C.tangent[s0], v);
+    g.progress = s0;
+    *top = 0;
+    for (int f = 0; f < 6 * 60; f++) {
+        game_update(&g, game_bot_input(&g), 1.0f / 60);
+        if (g.ship.pos.y > *top) *top = g.ship.pos.y;
+        if (C.in_loop[g.progress] && g.ship.air_time > 0.15f) return 1;
+        if (g.progress > b + 5 && g.progress < b + 60) break;
+    }
+    return 0;
+}
+
+START_TEST(test_loop_fast_goes_round) {
+    float top;
+    ck_assert_int_eq(loop_falls(40.0f, &top), 0);
+    ck_assert_float_gt(top, 2.0f * COURSE_LOOP_RADIUS - 2.0f);
+}
+END_TEST
+
+START_TEST(test_loop_slow_falls) {
+    float top;
+    ck_assert_int_eq(loop_falls(18.0f, &top), 1);
 }
 END_TEST
 
@@ -135,6 +172,8 @@ int main(void) {
     tcase_add_test(tc, test_falls_off_bridge);
     tcase_add_test(tc, test_wall_stops_fast_ship);
     tcase_add_test(tc, test_rough_is_slower_than_road);
+    tcase_add_test(tc, test_loop_fast_goes_round);
+    tcase_add_test(tc, test_loop_slow_falls);
     tcase_add_test(tc, test_bot_laps_cleanly);
     tcase_add_test(tc, test_upside_down_respawns);
     suite_add_tcase(su, tc);

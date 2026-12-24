@@ -15,7 +15,7 @@ typedef struct {
     scene_camera *cam;
     int           light;
     int           shadows;
-    vector        cam_pos, cam_look;
+    vector        cam_pos, cam_look, cam_up;
     int           cam_ready;
     float         cam_zoom;
     /* Ship rig: primitive indices into the scene. */
