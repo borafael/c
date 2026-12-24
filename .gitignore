@@ -105,6 +105,8 @@ apps/crt/crt
 apps/showcase/showcase
 apps/lowspec/lowspec
 apps/racer/racer
+apps/hover/hover
+apps/hover/tests/check_hover
 apps/tty3d/tty3d
 apps/ttycam/ttycam
 apps/rlyeh/rlyeh

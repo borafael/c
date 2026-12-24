@@ -89,6 +89,18 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   ├── racer/            # Anti-grav racer prototype (Hi Octane / Wipeout vibe).
 │   │                     #   Reflective track, glowing torus pickups, chase cam,
 │   │                     #   interlaced 320x240 + chromatic/vignette/grain postfx
+│   ├── hover/            # Hovercraft racer with real gravity (world-space
+│   │                     #   physics, not a spline rail). Ground everywhere;
+│   │                     #   a figure-8 road with a bridge, crest and kicker.
+│   │                     #   Ship = rigid body on 4 ray-cast springs into the
+│   │                     #   same primitives the raytracer draws (course.c
+│   │                     #   uses rt_intersect_box/sphere + an XZ grid), so
+│   │                     #   crests / ramps / bridge edges throw you and you
+│   │                     #   fall; rough ground is just slow. Centerline only
+│   │                     #   for progress, laps, respawn, bot. hover.c physics,
+│   │                     #   game.c rules + bot, render.c scene/cam/HUD.
+│   │                     #   --sim S (bot laps), --shot out.ppm [--at S]
+│   │                     #   [--overview], --bench N; CHECK tests.
 │   ├── kmeans/           # K-means clustering animated in 3D: points as
 │   │                     #   spheres colored by cluster (data: overlapping
 │   │                     #   blobs + noise / uniform / clean blobs, D
@@ -381,6 +393,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/nbody/nbody                       # N-Body — ESC quit, R reset (-G GPU backend)
 ./apps/barrier/barrier                   # Game prototype
 ./apps/racer/racer                       # Anti-grav racer prototype (A/D strafe, W/S boost/brake)
+./apps/hover/hover                       # Hovercraft racer, real gravity (W/S thrust/brake, A/D steer, R respawn, B bot, K/L grip, N/M gravity, G shadows, H help; --sim S, --shot out.ppm, --bench N)
 ./apps/ricochet/ricochet                 # Sphere FPS: title menu (START / HIGH SCORES / OPTIONS / QUIT), ESC or P pauses (WASD + mouse, hold LMB/SPACE to fire, hold RMB/G to charge a grenade and release to throw it (bursts on first contact into N of your spheres; wheel or Q/E sets N), walk over spheres to recollect, R restart, V cycle render resolution, TAB CPU/GPU; GPU by default when available; --cpu, --bot (skips the title), --fullscreen, --no-reflections, --ammo N magazine size (default 40), --start-ammo N rounds in hand at start, rest scattered on the floor, --wave N starting wave, --level FILE, F5 reloads the level file)
 ./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, B replay, F figures, G shadows, N night, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --night floodlights, --shadows, --figures, --no-menu skips it, --list-teams)
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)

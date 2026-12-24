@@ -1,0 +1,475 @@
+#include "course.h"
+#include "box.h"
+#include "sphere.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---------------------------------------------------------------------
+ * Layout
+ *
+ * A figure eight: the start straight runs east along z = 0 at ground
+ * level; the east lobe turns left (270 deg) over a crest; the road then
+ * runs south along x = 0 on a bridge 7 m up, over the start straight;
+ * the west lobe turns right (270 deg) back onto the start.
+ *
+ * Control points are (x, y, z); y is the road surface height above the
+ * ground. Spacing ~35 m keeps uniform Catmull-Rom well behaved.
+ * ------------------------------------------------------------------- */
+static const float CTRL[][3] = {
+    { -70, 0.0f,   0 }, { -35, 0.0f,   0 }, {   0, 0.0f,   0 },
+    {  35, 0.0f,   0 }, {  70, 0.0f,   0 },
+    { 100, 1.5f,  12 }, { 108, 4.0f,  45 }, {  88, 2.0f,  78 },
+    {  52, 0.0f,  96 }, {  18, 0.0f,  92 },
+    {   0, 2.0f,  62 }, {   0, 5.5f,  30 }, {   0, 7.0f,   0 },
+    {   0, 5.5f, -30 }, {   0, 2.0f, -62 },
+    { -18, 0.0f, -92 }, { -52, 0.0f, -96 }, { -88, 0.0f, -78 },
+    {-108, 0.0f, -45 }, {-100, 0.0f, -12 },
+};
+#define CTRL_N ((int)(sizeof(CTRL) / sizeof(CTRL[0])))
+
+/* Road surface sits a little above its nominal height so ground-level
+ * road never coincides with the ground plane. */
+#define ROAD_LIFT      0.12f
+#define ROAD_THICK     0.60f
+#define ROAD_SEG       4        /* samples per road slab */
+#define CURB_W         0.9f
+#define CURB_H         0.06f
+
+static vector V(float x, float y, float z) { return (vector){x, y, z}; }
+static vector ctrl(int i) {
+    i = ((i % CTRL_N) + CTRL_N) % CTRL_N;
+    return V(CTRL[i][0], CTRL[i][1], CTRL[i][2]);
+}
+
+static vector catmull(vector p0, vector p1, vector p2, vector p3, float t) {
+    float t2 = t * t, t3 = t2 * t;
+    vector r;
+    r.x = 0.5f * (2*p1.x + (-p0.x + p2.x)*t + (2*p0.x - 5*p1.x + 4*p2.x - p3.x)*t2
+                  + (-p0.x + 3*p1.x - 3*p2.x + p3.x)*t3);
+    r.y = 0.5f * (2*p1.y + (-p0.y + p2.y)*t + (2*p0.y - 5*p1.y + 4*p2.y - p3.y)*t2
+                  + (-p0.y + 3*p1.y - 3*p2.y + p3.y)*t3);
+    r.z = 0.5f * (2*p1.z + (-p0.z + p2.z)*t + (2*p0.z - 5*p1.z + 4*p2.z - p3.z)*t2
+                  + (-p0.z + 3*p1.z - 3*p2.z + p3.z)*t3);
+    return r;
+}
+
+/* Dense polyline, then resample at uniform arc length. */
+static void build_centerline(course *c) {
+    enum { DENSE_PER = 200 };
+    static vector dense[CTRL_N * DENSE_PER + 1];
+    static float  cum[CTRL_N * DENSE_PER + 1];
+    int nd = 0;
+    for (int i = 0; i < CTRL_N; i++)
+        for (int k = 0; k < DENSE_PER; k++)
+            dense[nd++] = catmull(ctrl(i - 1), ctrl(i), ctrl(i + 1), ctrl(i + 2),
+                                  (float)k / DENSE_PER);
+    dense[nd] = dense[0];
+    cum[0] = 0;
+    for (int i = 1; i <= nd; i++)
+        cum[i] = cum[i - 1] + vector_magnitude(vector_sub(dense[i], dense[i - 1]));
+    float total = cum[nd];
+
+    int n = (int)(total / COURSE_SAMPLE_STEP);
+    if (n > COURSE_MAX_SAMPLES) n = COURSE_MAX_SAMPLES;
+    float step = total / n;
+    int j = 0;
+    for (int i = 0; i < n; i++) {
+        float s = i * step;
+        while (j < nd - 1 && cum[j + 1] < s) j++;
+        float seg = cum[j + 1] - cum[j];
+        float f = seg > 0 ? (s - cum[j]) / seg : 0;
+        vector p = vector_add(dense[j], vector_scale(vector_sub(dense[j + 1], dense[j]), f));
+        p.y += ROAD_LIFT;
+        c->pos[i] = p;
+    }
+    c->n = n;
+    c->length = total;
+    for (int i = 0; i < n; i++) {
+        vector d = vector_sub(c->pos[(i + 1) % n], c->pos[(i + n - 1) % n]);
+        c->tangent[i] = vector_normalize(d);
+    }
+}
+
+/* ----------------------------- solids ------------------------------ */
+
+static void box_aabb(const scene_box *b, vector *mn, vector *mx) {
+    vector e;
+    e.x = fabsf(b->ux.x) * b->half_extents.x + fabsf(b->uy.x) * b->half_extents.y + fabsf(b->uz.x) * b->half_extents.z;
+    e.y = fabsf(b->ux.y) * b->half_extents.x + fabsf(b->uy.y) * b->half_extents.y + fabsf(b->uz.y) * b->half_extents.z;
+    e.z = fabsf(b->ux.z) * b->half_extents.x + fabsf(b->uy.z) * b->half_extents.y + fabsf(b->uz.z) * b->half_extents.z;
+    *mn = vector_sub(b->center, e);
+    *mx = vector_add(b->center, e);
+}
+
+static void add_box(course *c, scene_box b, surface_kind surf, solid_look look) {
+    if (c->solid_count >= COURSE_MAX_SOLIDS) return;
+    course_solid *s = &c->solids[c->solid_count++];
+    memset(s, 0, sizeof(*s));
+    s->shape = SOLID_BOX; s->surface = surf; s->look = look; s->box = b;
+    box_aabb(&b, &s->aabb_min, &s->aabb_max);
+}
+
+static void add_sphere(course *c, vector center, float r, surface_kind surf, solid_look look) {
+    if (c->solid_count >= COURSE_MAX_SOLIDS) return;
+    course_solid *s = &c->solids[c->solid_count++];
+    memset(s, 0, sizeof(*s));
+    s->shape = SOLID_SPHERE; s->surface = surf; s->look = look;
+    s->sphere.center = center; s->sphere.radius = r;
+    for (int k = 0; k < SCENE_MAX_PORTAL_TRAVERSALS; k++) {
+        s->sphere.portal_disc1[k] = -1;
+        s->sphere.portal_sphere1[k] = -1;
+    }
+    vector e = V(r, r, r);
+    s->aabb_min = vector_sub(center, e);
+    s->aabb_max = vector_add(center, e);
+}
+
+/* Box with the given frame (right, up, fwd) whose TOP face centre is at
+ * top_center. */
+static scene_box frame_box(vector top_center, vector right, vector up, vector fwd,
+                           vector half) {
+    scene_box b;
+    b.center = vector_sub(top_center, vector_scale(up, half.y));
+    b.half_extents = half;
+    b.ux = right; b.uy = up; b.uz = fwd;
+    b.material = 0;
+    return b;
+}
+
+static void road_frame(const course *c, int i, vector *right, vector *up, vector *fwd) {
+    vector f = c->tangent[i % c->n];
+    vector r = vector_normalize(vector_cross(V(0, 1, 0), f));
+    *fwd = f; *right = r; *up = vector_cross(f, r);
+}
+
+/* Is the XZ point p clear of every stretch of road lower than max_y? */
+static int clear_of_low_road(const course *c, vector p, float max_y, float clearance) {
+    for (int i = 0; i < c->n; i++) {
+        if (c->pos[i].y > max_y) continue;
+        float dx = c->pos[i].x - p.x, dz = c->pos[i].z - p.z;
+        if (dx * dx + dz * dz < clearance * clearance) return 0;
+    }
+    return 1;
+}
+
+static void build_road(course *c) {
+    const float hw = COURSE_ROAD_WIDTH * 0.5f;
+    int seg_idx = 0;
+    for (int i = 0; i < c->n; i += ROAD_SEG, seg_idx++) {
+        int i1 = i + ROAD_SEG;
+        vector p0 = c->pos[i], p1 = c->pos[i1 % c->n];
+        vector mid = vector_scale(vector_add(p0, p1), 0.5f);
+        vector chord = vector_sub(p1, p0);
+        float len = vector_magnitude(chord);
+        vector fwd = vector_normalize(chord);
+        vector right = vector_normalize(vector_cross(V(0, 1, 0), fwd));
+        vector up = vector_cross(fwd, right);
+        /* Overlap neighbours by the outer-edge wedge gap in bends. */
+        vector ta = c->tangent[i], tb = c->tangent[i1 % c->n];
+        float turn = acosf(fminf(1.0f, fmaxf(-1.0f, vector_dot(ta, tb))));
+        float extra = hw * turn * 0.5f + 0.25f;
+        float half_len = len * 0.5f + extra;
+
+        add_box(c, frame_box(mid, right, up, fwd, V(hw, ROAD_THICK * 0.5f, half_len)),
+                SURF_ROAD, i == 0 ? LOOK_START : LOOK_ROAD);
+
+        /* Curbs: thin strips on both edges, alternating red / white. */
+        solid_look curb = (seg_idx & 1) ? LOOK_CURB_RED : LOOK_CURB_WHITE;
+        for (int side = -1; side <= 1; side += 2) {
+            vector top = vector_add(mid, vector_scale(right, side * (hw - CURB_W * 0.5f)));
+            top = vector_add(top, vector_scale(up, CURB_H));
+            add_box(c, frame_box(top, right, up, fwd,
+                                 V(CURB_W * 0.5f, (ROAD_THICK + CURB_H) * 0.5f, len * 0.5f)),
+                    SURF_ROAD, curb);
+        }
+
+        /* Pillars under raised road, where they don't stand on lower road. */
+        if (mid.y > 3.0f && seg_idx % 5 == 0) {
+            for (int side = -1; side <= 1; side += 2) {
+                vector base = vector_add(mid, vector_scale(right, side * (hw - 1.2f)));
+                float top_y = base.y - ROAD_THICK;
+                base.y = 0;
+                if (!clear_of_low_road(c, base, top_y - 3.0f, hw + 1.5f)) continue;
+                scene_box b = scene_box_aabb(V(base.x - 0.6f, -0.5f, base.z - 0.6f),
+                                             V(base.x + 0.6f, top_y, base.z + 0.6f), 0);
+                add_box(c, b, SURF_WALL, LOOK_PILLAR);
+            }
+        }
+    }
+}
+
+/* Kicker ramp: a box tilted up by `angle`, its low entry edge flush with
+ * the road surface at sample i. */
+static void add_kicker(course *c, int i, float length, float angle, float width) {
+    vector right, up, fwd;
+    road_frame(c, i, &right, &up, &fwd);
+    float ca = cosf(angle), sa = sinf(angle);
+    vector kz = vector_add(vector_scale(fwd, ca), vector_scale(up, sa));
+    vector ky = vector_sub(vector_scale(up, ca), vector_scale(fwd, sa));
+    float hy = 1.0f, hz = length * 0.5f;
+    vector p0 = c->pos[i];
+    scene_box b;
+    b.center = vector_add(vector_sub(p0, vector_scale(ky, hy)), vector_scale(kz, hz));
+    b.half_extents = V(width * 0.5f, hy, hz);
+    b.ux = right; b.uy = ky; b.uz = kz;
+    b.material = 0;
+    add_box(c, b, SURF_ROAD, LOOK_KICKER);
+}
+
+static void build_scenery(course *c) {
+    /* Infield hills: big spheres mostly underground. Drivable shortcuts,
+     * but rough (slow) surface. */
+    add_sphere(c, V(55, -32, 45), 40, SURF_ROUGH, LOOK_HILL);
+    add_sphere(c, V(-55, -32, -48), 40, SURF_ROUGH, LOOK_HILL);
+    add_sphere(c, V(-60, -60, 70), 70, SURF_ROUGH, LOOK_HILL);
+    add_sphere(c, V(70, -60, -75), 70, SURF_ROUGH, LOOK_HILL);
+
+    /* Rocks scattered off-road (only where they leave the road clear). */
+    static const float ROCKS[][4] = {
+        {  40, -0.8f,  22, 2.4f }, {  82, -1.0f,  40, 3.0f }, {  25, -0.5f,  70, 1.8f },
+        { -40, -0.8f, -22, 2.4f }, { -84, -1.0f, -38, 3.2f }, { -28, -0.5f, -70, 1.8f },
+        { 125, -1.5f,  60, 4.0f }, {-125, -1.5f, -60, 4.0f }, {  30, -1.0f, 112, 3.0f },
+        { -30, -1.0f,-112, 3.0f }, { 118, -1.0f, -20, 3.5f }, {-118, -1.0f,  20, 3.5f },
+    };
+    for (size_t k = 0; k < sizeof(ROCKS) / sizeof(ROCKS[0]); k++) {
+        vector p = V(ROCKS[k][0], ROCKS[k][1], ROCKS[k][2]);
+        if (clear_of_low_road(c, p, 100.0f, COURSE_ROAD_WIDTH * 0.5f + ROCKS[k][3] + 1.0f))
+            add_sphere(c, p, ROCKS[k][3], SURF_ROUGH, LOOK_ROCK);
+    }
+
+    /* Map boundary walls. */
+    vector mn = c->map_min, mx = c->map_max;
+    const float t = 2.0f, h = 3.0f;
+    add_box(c, scene_box_aabb(V(mn.x, -1, mn.z), V(mx.x, h, mn.z + t), 0), SURF_WALL, LOOK_BARRIER);
+    add_box(c, scene_box_aabb(V(mn.x, -1, mx.z - t), V(mx.x, h, mx.z), 0), SURF_WALL, LOOK_BARRIER);
+    add_box(c, scene_box_aabb(V(mn.x, -1, mn.z), V(mn.x + t, h, mx.z), 0), SURF_WALL, LOOK_BARRIER);
+    add_box(c, scene_box_aabb(V(mx.x - t, -1, mn.z), V(mx.x, h, mx.z), 0), SURF_WALL, LOOK_BARRIER);
+}
+
+static int build_grid(course *c) {
+    float cs = COURSE_GRID_CELL;
+    c->grid_w = (int)ceilf((c->map_max.x - c->map_min.x) / cs);
+    c->grid_h = (int)ceilf((c->map_max.z - c->map_min.z) / cs);
+    int cells = c->grid_w * c->grid_h;
+    c->cell_start = calloc((size_t)cells + 1, sizeof(int));
+    c->stamp = calloc((size_t)c->solid_count + 1, sizeof(unsigned));
+    if (!c->cell_start || !c->stamp) return 0;
+
+    for (int pass = 0; pass < 2; pass++) {
+        int *fill = NULL;
+        if (pass == 1) {
+            for (int i = 0; i < cells; i++) c->cell_start[i + 1] += c->cell_start[i];
+            c->cell_items = malloc(sizeof(int) * (size_t)(c->cell_start[cells] + 1));
+            fill = calloc((size_t)cells, sizeof(int));
+            if (!c->cell_items || !fill) { free(fill); return 0; }
+        }
+        for (int s = 0; s < c->solid_count; s++) {
+            const course_solid *so = &c->solids[s];
+            int x0 = (int)floorf((so->aabb_min.x - c->map_min.x) / cs);
+            int x1 = (int)floorf((so->aabb_max.x - c->map_min.x) / cs);
+            int z0 = (int)floorf((so->aabb_min.z - c->map_min.z) / cs);
+            int z1 = (int)floorf((so->aabb_max.z - c->map_min.z) / cs);
+            if (x0 < 0) x0 = 0;
+            if (z0 < 0) z0 = 0;
+            if (x1 >= c->grid_w) x1 = c->grid_w - 1;
+            if (z1 >= c->grid_h) z1 = c->grid_h - 1;
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++) {
+                    int cell = z * c->grid_w + x;
+                    if (pass == 0) c->cell_start[cell + 1]++;
+                    else c->cell_items[c->cell_start[cell] + fill[cell]++] = s;
+                }
+        }
+        free(fill);
+    }
+    return 1;
+}
+
+int course_build(course *c) {
+    memset(c, 0, sizeof(*c));
+    build_centerline(c);
+    c->map_min = V(-140, 0, -130);
+    c->map_max = V(140, 0, 130);
+    build_road(c);
+    /* Kicker on the start straight, after the bridge (start is x = -70). */
+    add_kicker(c, 85, 6.0f, 0.12f, 8.0f);
+    build_scenery(c);
+    return build_grid(c);
+}
+
+void course_free(course *c) {
+    free(c->cell_start); free(c->cell_items); free(c->stamp);
+    c->cell_start = NULL; c->cell_items = NULL; c->stamp = NULL;
+}
+
+/* ----------------------------- queries ----------------------------- */
+
+typedef void (*solid_visit_fn)(course *c, int s, void *user);
+
+/* Visit each solid whose grid cells overlap the XZ box once. */
+static void visit_region(course *c, float x0f, float z0f, float x1f, float z1f,
+                         solid_visit_fn fn, void *user) {
+    float cs = COURSE_GRID_CELL;
+    int x0 = (int)floorf((x0f - c->map_min.x) / cs), x1 = (int)floorf((x1f - c->map_min.x) / cs);
+    int z0 = (int)floorf((z0f - c->map_min.z) / cs), z1 = (int)floorf((z1f - c->map_min.z) / cs);
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 >= c->grid_w) x1 = c->grid_w - 1;
+    if (z1 >= c->grid_h) z1 = c->grid_h - 1;
+    if (++c->stamp_now == 0) {
+        memset(c->stamp, 0, sizeof(unsigned) * (size_t)c->solid_count);
+        c->stamp_now = 1;
+    }
+    for (int z = z0; z <= z1; z++)
+        for (int x = x0; x <= x1; x++) {
+            int cell = z * c->grid_w + x;
+            for (int k = c->cell_start[cell]; k < c->cell_start[cell + 1]; k++) {
+                int s = c->cell_items[k];
+                if (c->stamp[s] == c->stamp_now) continue;
+                c->stamp[s] = c->stamp_now;
+                fn(c, s, user);
+            }
+        }
+}
+
+typedef struct { vector ro, rd; float max_t; course_hit hit; } ray_q;
+
+static void ray_visit(course *c, int s, void *user) {
+    ray_q *q = user;
+    const course_solid *so = &c->solids[s];
+    float t;
+    vector n;
+    /* The intersectors return the exit hit for an origin inside the
+     * solid; for a hover ray that means "fully compressed", so report a
+     * hit at the origin pushing straight back up the ray. */
+    int inside;
+    if (so->shape == SOLID_BOX) {
+        vector d = vector_sub(q->ro, so->box.center);
+        inside = fabsf(vector_dot(d, so->box.ux)) < so->box.half_extents.x &&
+                 fabsf(vector_dot(d, so->box.uy)) < so->box.half_extents.y &&
+                 fabsf(vector_dot(d, so->box.uz)) < so->box.half_extents.z;
+    } else {
+        vector d = vector_sub(q->ro, so->sphere.center);
+        inside = vector_dot(d, d) < so->sphere.radius * so->sphere.radius;
+    }
+    if (inside) {
+        q->hit.t = 0.0f;
+        q->hit.normal = vector_scale(q->rd, -1.0f);
+        q->hit.surface = so->surface;
+        return;
+    }
+    if (q->hit.t == 0.0f) return;
+    if (so->shape == SOLID_BOX) {
+        t = rt_intersect_box(q->ro, q->rd, &so->box);
+        if (t <= 0 || t >= q->max_t || (q->hit.t >= 0 && t >= q->hit.t)) return;
+        n = rt_normal_box(vector_add(q->ro, vector_scale(q->rd, t)), &so->box);
+    } else {
+        t = rt_intersect_sphere(q->ro, q->rd, &so->sphere);
+        if (t <= 0 || t >= q->max_t || (q->hit.t >= 0 && t >= q->hit.t)) return;
+        n = rt_normal_sphere(vector_add(q->ro, vector_scale(q->rd, t)), &so->sphere);
+    }
+    if (vector_dot(n, q->rd) > 0) n = vector_scale(n, -1.0f);
+    q->hit.t = t;
+    q->hit.normal = n;
+    q->hit.surface = so->surface;
+}
+
+course_hit course_raycast(course *c, vector ro, vector rd, float max_t) {
+    ray_q q = { ro, rd, max_t, { -1.0f, V(0, 1, 0), SURF_ROUGH } };
+    /* Ground plane y = 0 (an origin below it is fully compressed). */
+    if (ro.y < 0) {
+        q.hit.t = 0.0f; q.hit.normal = V(0, 1, 0); q.hit.surface = SURF_ROUGH;
+        return q.hit;
+    }
+    if (rd.y < -1e-6f) {
+        float t = -ro.y / rd.y;
+        if (t < max_t) { q.hit.t = t; q.hit.normal = V(0, 1, 0); q.hit.surface = SURF_ROUGH; }
+    }
+    vector end = vector_add(ro, vector_scale(rd, max_t));
+    visit_region(c, fminf(ro.x, end.x), fminf(ro.z, end.z),
+                 fmaxf(ro.x, end.x), fmaxf(ro.z, end.z), ray_visit, &q);
+    return q.hit;
+}
+
+typedef struct { vector c; float r; course_contact_fn cb; void *user; int count; } sph_q;
+
+static void sphere_visit(course *c, int s, void *user) {
+    sph_q *q = user;
+    const course_solid *so = &c->solids[s];
+    if (so->shape == SOLID_SPHERE) {
+        vector d = vector_sub(q->c, so->sphere.center);
+        float dist = vector_magnitude(d);
+        float depth = so->sphere.radius + q->r - dist;
+        if (depth <= 0 || dist < 1e-6f) return;
+        q->cb(q->user, vector_scale(d, 1.0f / dist), depth, so->surface);
+        q->count++;
+        return;
+    }
+    const scene_box *b = &so->box;
+    vector d = vector_sub(q->c, b->center);
+    float lx = vector_dot(d, b->ux), ly = vector_dot(d, b->uy), lz = vector_dot(d, b->uz);
+    float hx = b->half_extents.x, hy = b->half_extents.y, hz = b->half_extents.z;
+    float cx = fmaxf(-hx, fminf(hx, lx));
+    float cy = fmaxf(-hy, fminf(hy, ly));
+    float cz = fmaxf(-hz, fminf(hz, lz));
+    float ex = lx - cx, ey = ly - cy, ez = lz - cz;
+    float dist2 = ex * ex + ey * ey + ez * ez;
+    vector n;
+    float depth;
+    if (dist2 > 1e-10f) {
+        float dist = sqrtf(dist2);
+        depth = q->r - dist;
+        if (depth <= 0) return;
+        n = vector_normalize(vector_add(vector_add(vector_scale(b->ux, ex),
+                                                   vector_scale(b->uy, ey)),
+                                        vector_scale(b->uz, ez)));
+    } else {
+        /* Centre inside the box: leave by the nearest face. */
+        float px = hx - fabsf(lx), py = hy - fabsf(ly), pz = hz - fabsf(lz);
+        if (px <= py && px <= pz) { n = vector_scale(b->ux, lx < 0 ? -1.0f : 1.0f); depth = px + q->r; }
+        else if (py <= pz)        { n = vector_scale(b->uy, ly < 0 ? -1.0f : 1.0f); depth = py + q->r; }
+        else                      { n = vector_scale(b->uz, lz < 0 ? -1.0f : 1.0f); depth = pz + q->r; }
+    }
+    q->cb(q->user, n, depth, so->surface);
+    q->count++;
+}
+
+int course_sphere_contacts(course *c, vector center, float radius,
+                           course_contact_fn cb, void *user) {
+    sph_q q = { center, radius, cb, user, 0 };
+    if (center.y < radius) {
+        cb(user, V(0, 1, 0), radius - center.y, SURF_ROUGH);
+        q.count++;
+    }
+    visit_region(c, center.x - radius, center.z - radius,
+                 center.x + radius, center.z + radius, sphere_visit, &q);
+    return q.count;
+}
+
+int course_nearest(const course *c, vector p, int hint, int window) {
+    int best = 0;
+    float best_d = 1e30f;
+    if (hint >= 0) {
+        for (int k = -window; k <= window; k++) {
+            int i = ((hint + k) % c->n + c->n) % c->n;
+            vector d = vector_sub(c->pos[i], p);
+            float d2 = vector_dot(d, d);
+            if (d2 < best_d) { best_d = d2; best = i; }
+        }
+        if (best_d < 30.0f * 30.0f) return best;
+    }
+    for (int i = 0; i < c->n; i++) {
+        vector d = vector_sub(c->pos[i], p);
+        float d2 = vector_dot(d, d);
+        if (d2 < best_d) { best_d = d2; best = i; }
+    }
+    return best;
+}
+
+int course_delta(const course *c, int a, int b) {
+    int d = ((b - a) % c->n + c->n) % c->n;
+    if (d > c->n / 2) d -= c->n;
+    return d;
+}

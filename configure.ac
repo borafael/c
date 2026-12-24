@@ -217,6 +217,7 @@ AC_CONFIG_FILES([
     apps/showcase/Makefile
     apps/lowspec/Makefile
     apps/racer/Makefile
+    apps/hover/Makefile
     apps/portals/Makefile
     apps/portal_disc/Makefile
     apps/portal_multi/Makefile
