@@ -25,10 +25,9 @@ static scene_sphere sphere_at(vector c, float r, int m) {
     sp.center = c;
     sp.radius = r;
     sp.material = m;
-    for (int k = 0; k < SCENE_MAX_PORTAL_TRAVERSALS; k++) {
-        sp.portal_disc1[k] = -1;
-        sp.portal_sphere1[k] = -1;
-    }
+    /* Portal slots stay 0 (memset): they're 1-based, and anything else
+     * makes the renderer treat the sphere as portal-straddling and keep it
+     * out of its BVH. */
     return sp;
 }
 

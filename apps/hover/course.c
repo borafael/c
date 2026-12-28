@@ -173,10 +173,9 @@ static void add_sphere(course *c, vector center, float r, surface_kind surf, sol
     memset(s, 0, sizeof(*s));
     s->shape = SOLID_SPHERE; s->surface = surf; s->look = look;
     s->sphere.center = center; s->sphere.radius = r;
-    for (int k = 0; k < SCENE_MAX_PORTAL_TRAVERSALS; k++) {
-        s->sphere.portal_disc1[k] = -1;
-        s->sphere.portal_sphere1[k] = -1;
-    }
+    /* Portal slots stay 0 (memset): they're 1-based, and anything else
+     * makes the renderer treat the sphere as portal-straddling and keep it
+     * out of its BVH. */
     vector e = V(r, r, r);
     s->aabb_min = vector_sub(center, e);
     s->aabb_max = vector_add(center, e);

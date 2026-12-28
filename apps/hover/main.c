@@ -8,7 +8,7 @@
  * Window:   ./hover [--bot] [--shadows] [--cpu]
  * Headless: ./hover --sim SECONDS          bot laps, prints a summary
  *           ./hover --shot out.ppm [--at SECONDS] [--size WxH] [--overview]
- *           ./hover --bench FRAMES         CPU render timing at 320x240
+ *           ./hover --bench FRAMES         CPU render timing (320x240, or --size)
  *
  * Keys: W/S or UP/DOWN thrust / brake-reverse, A/D or LEFT/RIGHT steer,
  * R respawn, B bot, K/L grip -/+, N/M gravity -/+, G shadows, P postfx,
@@ -121,14 +121,13 @@ static int run_shot(course *c, const char *path, float at, int w, int h, int sha
     return rc ? 1 : 0;
 }
 
-static int run_bench(course *c, int frames, int shadows) {
+static int run_bench(course *c, int frames, int shadows, int w, int h) {
     game g;
     game_init(&g, c);
     render_state r;
     if (!render_init(&r, c)) return 1;
     render_set_shadows(&r, shadows);
     rt_renderer *rnd = rt_renderer_create(RT_BACKEND_CPU);
-    const int w = 320, h = 240;
     uint32_t *px = calloc((size_t)w * h, sizeof(uint32_t));
     rt_viewport vp = { w, h, FOV };
     double total = 0, worst = 0;
@@ -146,8 +145,8 @@ static int run_bench(course *c, int frames, int shadows) {
         total += dtf;
         if (dtf > worst) worst = dtf;
     }
-    printf("320x240 %s shadows: avg %.1f ms (%.0f fps), worst %.1f ms over %d frames\n",
-           shadows ? "with" : "without", total / frames * 1000.0, frames / total,
+    printf("%dx%d %s shadows: avg %.1f ms (%.0f fps), worst %.1f ms over %d frames\n",
+           w, h, shadows ? "with" : "without", total / frames * 1000.0, frames / total,
            worst * 1000.0, frames);
     free(px);
     rt_renderer_destroy(rnd);
@@ -332,7 +331,7 @@ static int run_window(course *c, int bot, int shadows, int force_cpu) {
 int main(int argc, char **argv) {
     const char *shot = NULL;
     float sim = 0, at = 4.0f;
-    int bench = 0, bot = 0, shadows = 1, cpu_only = 0, overview = 0, w = 640, h = 480;
+    int sized = 0, bench = 0, bot = 0, shadows = 1, cpu_only = 0, overview = 0, w = 640, h = 480;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         int more = i + 1 < argc;
@@ -340,7 +339,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--at") && more) at = (float)atof(argv[++i]);
         else if (!strcmp(a, "--sim") && more) sim = (float)atof(argv[++i]);
         else if (!strcmp(a, "--bench") && more) bench = atoi(argv[++i]);
-        else if (!strcmp(a, "--size") && more) sscanf(argv[++i], "%dx%d", &w, &h);
+        else if (!strcmp(a, "--size") && more) sized = sscanf(argv[++i], "%dx%d", &w, &h) == 2;
         else if (!strcmp(a, "--bot")) bot = 1;
         else if (!strcmp(a, "--shadows")) shadows = 1;
         else if (!strcmp(a, "--no-shadows")) shadows = 0;
@@ -360,7 +359,7 @@ int main(int argc, char **argv) {
     if (!course_build(&c)) { fprintf(stderr, "course: out of memory\n"); return 1; }
     int rc;
     if (sim > 0) rc = run_sim(&c, sim);
-    else if (bench > 0) rc = run_bench(&c, bench, shadows);
+    else if (bench > 0) rc = run_bench(&c, bench, shadows, sized ? w : 320, sized ? h : 240);
     else if (shot) rc = run_shot(&c, shot, at, w, h, shadows, overview);
     else rc = run_window(&c, bot, shadows, cpu_only);
     course_free(&c);
