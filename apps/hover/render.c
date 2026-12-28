@@ -1,9 +1,11 @@
 #include "render.h"
 #include "hud.h"
 #include "mesh.h"
+#include "renderer.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int mat(scene *s, scene_color a, scene_color b, scene_tex_kind tex, float scale,
@@ -32,6 +34,43 @@ static scene_sphere sphere_at(vector c, float r, int m) {
 }
 
 #define SC(r, g, b) ((scene_color){r, g, b})
+
+/* The sky used to be an enclosing 600 m sphere and the sun a 22 m one at
+ * 520 m: two primitives whose bounds span the whole world, so they sat
+ * in every BVH branch and every ray paid for them. Bake both into an
+ * equirectangular background once (the renderer's mapping: u from
+ * atan2(z, x), v from acos(y)), sampling the same CLOUDS material at the
+ * point the old dome would have been hit from the map centre. */
+#define SKY_W      2048
+#define SKY_H      1024
+#define SKY_RADIUS 600.0f
+#define SUN_COS    0.99911f   /* cos(atan(22 / 520)): the old sun's size */
+
+static uint32_t *bake_sky(scene *s, vector sun_dir) {
+    uint32_t *px = malloc((size_t)SKY_W * SKY_H * sizeof(uint32_t));
+    if (!px) return NULL;
+    scene_material sky = scene_material_default();
+    sky.albedo = SC(70, 110, 175);
+    sky.albedo2 = SC(225, 170, 120);
+    sky.tex_kind = SCENE_TEX_CLOUDS;
+    sky.tex_scale = 40.0f;
+    const scene_color sun = SC(255, 236, 190);
+    for (int y = 0; y < SKY_H; y++) {
+        float phi = ((float)y + 0.5f) / SKY_H * (float)M_PI;
+        float sp = sinf(phi), cp = cosf(phi);
+        for (int x = 0; x < SKY_W; x++) {
+            float th = (((float)x + 0.5f) / SKY_W - 0.5f) * 2.0f * (float)M_PI;
+            vector d = { sp * cosf(th), cp, sp * sinf(th) };
+            scene_color c = vector_dot(d, sun_dir) > SUN_COS
+                ? sun : rt_material_color(&sky, NULL, vector_scale(d, SKY_RADIUS), 0, 0);
+            px[(size_t)y * SKY_W + x] = 0xFF000000u | (uint32_t)c.r << 16 |
+                                        (uint32_t)c.g << 8 | c.b;
+        }
+    }
+    scene_texture tex = { px, SKY_W, SKY_H };
+    scene_set_background(s, SC(70, 110, 175), scene_add_texture(s, tex));
+    return px;
+}
 
 int render_init(render_state *r, const course *c) {
     memset(r, 0, sizeof(*r));
@@ -70,12 +109,9 @@ int render_init(render_state *r, const course *c) {
     int m_ground = mat(s, SC(92, 120, 58), SC(118, 104, 64), SCENE_TEX_NOISE, 7.0f, 0.0f, 0, 0);
     scene_add_plane(s, (scene_plane){ .normal = {0, 1, 0}, .point = {0, 0, 0}, .material = m_ground });
 
-    /* Sky dome + sun: unlit, and they must not block shadow rays. */
-    int m_sky = mat(s, SC(70, 110, 175), SC(225, 170, 120), SCENE_TEX_CLOUDS, 40.0f, 0.0f, 1, 1);
-    int m_sun = mat(s, SC(255, 236, 190), SC(0, 0, 0), SCENE_TEX_NONE, 1, 0.0f, 1, 1);
-    scene_add_sphere(s, sphere_at((vector){0, 0, 0}, 600.0f, m_sky));
+    /* Sky + sun, baked into the background image. */
     vector sun_dir = vector_normalize((vector){-0.45f, 0.62f, -0.64f});
-    scene_add_sphere(s, sphere_at(vector_scale(sun_dir, 520.0f), 22.0f, m_sun));
+    r->sky_px = bake_sky(s, sun_dir);
 
     scene_set_ambient(s, 0.32f);
     r->light = scene_add_light(s, (scene_light){ .direction = sun_dir, .intensity = 0.9f });
@@ -110,6 +146,7 @@ int render_init(render_state *r, const course *c) {
 void render_free(render_state *r) {
     if (r->cam) scene_camera_destroy(r->cam);
     if (r->s) scene_destroy(r->s);
+    free(r->sky_px);
     memset(r, 0, sizeof(*r));
 }
 

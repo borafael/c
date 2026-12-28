@@ -105,6 +105,9 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   fall; rough ground is just slow. Centerline only
 │   │                     #   for progress, laps, respawn, bot. hover.c physics,
 │   │                     #   game.c rules + bot, render.c scene/cam/HUD.
+│   │                     #   Sky + sun are baked once into an equirect
+│   │                     #   background (rt_material_color), not world-sized
+│   │                     #   spheres every ray's BVH walk would pay for (~12%).
 │   │                     #   --sim S (bot laps), --shot out.ppm [--at S]
 │   │                     #   [--overview], --bench N; CHECK tests.
 │   ├── kmeans/           # K-means clustering animated in 3D: points as

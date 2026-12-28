@@ -214,6 +214,16 @@ int rt_renderer_supports_bands(const rt_renderer *r);
  */
 void rt_scene_prepare(scene *s);
 
+/**
+ * Colour of material m's texture at world point p, exactly as the CPU
+ * backend shades it (procedural kinds; world_to_obj applied). Image
+ * textures sample at (u, v) from `textures` (may be NULL otherwise).
+ * Lets an app bake a procedural look once, e.g. a sky into a
+ * background image instead of an enclosing sphere every ray must test.
+ */
+scene_color rt_material_color(const scene_material *m, const scene_texture *textures,
+                              vector p, float u, float v);
+
 /* ---- multi-device rendering ---- */
 
 /**

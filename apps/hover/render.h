@@ -21,6 +21,7 @@ typedef struct {
     /* Ship rig: primitive indices into the scene. */
     int hull, nose, canopy, fin, wing_l, wing_r, eng_l, eng_r, glow_l, glow_r;
     int m_glow, m_glow_hot;
+    uint32_t *sky_px;   /* baked sky + sun, the scene's background */
 } render_state;
 
 int  render_init(render_state *r, const course *c);

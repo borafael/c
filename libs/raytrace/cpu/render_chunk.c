@@ -1,4 +1,5 @@
 #include "render_chunk.h"
+#include "renderer.h"
 #include "sphere.h"
 #include "plane.h"
 #include "disc.h"
@@ -318,6 +319,11 @@ static inline scene_color material_sample(const scene_material *m,
         return color_lerp(m->albedo, m->albedo2, t);
     }
     return m->albedo;
+}
+
+scene_color rt_material_color(const scene_material *m, const scene_texture *textures,
+                              vector p, float u, float v) {
+    return material_sample(m, textures, p, u, v);
 }
 
 #define RT_MAX_BOUNCES 4
