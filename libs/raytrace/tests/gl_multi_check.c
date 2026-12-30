@@ -287,6 +287,44 @@ int main(void) {
         frame_free(&cpu_sh); frame_free(&gl_sh); frame_free(&gl_plain);
     }
 
+    printf("Ripples, CPU vs OpenGL:\n");
+    {
+        /* Make the floor plane a rippled half-mirror: OpenGL must move
+         * the reflections like the CPU does, and strength 0 must leave
+         * the frame untouched. */
+        frame cpu_r, gl_r, gl_plain;
+        frame_init(&cpu_r, W, H); frame_init(&gl_r, W, H); frame_init(&gl_plain, W, H);
+        s = spheres_scene();
+        int floor_mat = s->plane_count > 0 ? s->planes[0].material : -1;
+        CHECK(floor_mat >= 0, "test scene has a floor plane");
+        if (floor_mat >= 0) {
+            scene_material fm = s->materials[floor_mat];
+            fm.reflectivity = 0.45f;
+            fm.ripple_scale = 1.5f;
+            fm.ripple_time = 0.8f;
+            s->planes[0].material = scene_add_material(s, fm);   /* strength 0 */
+            render(gl, s, cam, &gl_plain);
+            render(cpu, s, cam, &cpu_full);
+            double plain_close = close_share(&cpu_full, &gl_plain);
+            fm.ripple_strength = 0.15f;
+            s->planes[0].material = scene_add_material(s, fm);
+            render(cpu, s, cam, &cpu_r);
+            render(gl, s, cam, &gl_r);
+            int moved = 0;
+            for (int i = 0; i < W * H; i++) moved += px_diff(gl_r.px[i], gl_plain.px[i]) > 12;
+            CHECK(moved > W * H / 50, "OpenGL ripples move the reflections (%.1f%% of pixels)",
+                  100.0 * moved / (W * H));
+            double r_close = close_share(&cpu_r, &gl_r);
+            CHECK(r_close >= plain_close - 0.02,
+                  "CPU and OpenGL ripples agree: %.1f%% of pixels within 8/255 (%.1f%% flat)",
+                  100.0 * r_close, 100.0 * plain_close);
+            write_ppm(&cpu_r, "cpu_ripples.ppm");
+            write_ppm(&gl_r, "gl_ripples.ppm");
+        }
+        scene_destroy(s);
+        frame_free(&cpu_r); frame_free(&gl_r); frame_free(&gl_plain);
+    }
+
     rt_renderer_destroy(m);
     rt_renderer_destroy(gl);
     rt_renderer_destroy(cpu);

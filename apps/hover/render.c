@@ -72,6 +72,9 @@ static uint32_t *bake_sky(scene *s, vector sun_dir) {
     return px;
 }
 
+#define SEA_RIPPLE       0.10f   /* slope of the normal tilt */
+#define SEA_RIPPLE_SCALE 6.0f    /* longest wave, m */
+
 int render_init(render_state *r, const course *c) {
     memset(r, 0, sizeof(*r));
     scene *s = scene_create();
@@ -114,6 +117,13 @@ int render_init(render_state *r, const course *c) {
     int m_ground = c->water
         ? mat(s, SC(20, 92, 118), SC(30, 112, 134), SCENE_TEX_NOISE, 5.0f, 0.30f, 0, 0)
         : mat(s, SC(92, 120, 58), SC(118, 104, 64), SCENE_TEX_NOISE, 7.0f, 0.0f, 0, 0);
+    r->m_sea = -1;
+    if (c->water) {
+        /* Ripples: the plane stays flat, its reflections shimmer. */
+        s->materials[m_ground].ripple_strength = SEA_RIPPLE;
+        s->materials[m_ground].ripple_scale = SEA_RIPPLE_SCALE;
+        r->m_sea = m_ground;
+    }
     scene_add_plane(s, (scene_plane){ .normal = {0, 1, 0}, .point = {0, 0, 0}, .material = m_ground });
 
     /* Sky + sun, baked into the background image. */
@@ -199,6 +209,7 @@ static void pose_ship(render_state *r, const hover_ship *sh, float throttle) {
 void render_update(render_state *r, const game *g, hover_input in, float dt) {
     const hover_ship *sh = &g->ship;
     pose_ship(r, sh, in.throttle);
+    if (r->m_sea >= 0 && dt > 0) r->s->materials[r->m_sea].ripple_time += dt;
 
     /* Chase cam. Its up follows the ship's up while the ship is on a
      * surface (so it rolls round the loop with you) and eases back to

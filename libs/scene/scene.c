@@ -37,6 +37,9 @@ scene_material scene_material_default(void) {
     m.no_shadow    = 0;
     m.portal_index = -1;
     m.world_to_obj = mat4_identity();
+    m.ripple_strength = 0.0f;
+    m.ripple_scale    = 1.0f;
+    m.ripple_time     = 0.0f;
     return m;
 }
 

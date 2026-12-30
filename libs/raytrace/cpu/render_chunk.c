@@ -1477,6 +1477,57 @@ static inline float surface_shade(const scene *scene, const hit_info *h,
     return shade > 1.0f ? 1.0f : shade;
 }
 
+/* Ripples (scene_material.ripple_*): four directional sine waves. Each
+ * row: unit direction (x, y, z), wavelength as a fraction of
+ * ripple_scale, weight of its slope. Phase speed follows deep water
+ * (omega = sqrt(g k)). KEEP IN SYNC with RIPPLE_WAVES in the OpenGL
+ * shader (opengl/renderer.c). */
+static const float RIPPLE_WAVES[4][5] = {
+    {  0.943858f,  0.000000f,  0.330350f, 1.00f, 0.40f },
+    { -0.408669f,  0.090815f,  0.908153f, 0.63f, 0.28f },
+    {  0.749269f, -0.093659f, -0.655610f, 0.41f, 0.20f },
+    { -0.947368f,  0.052632f, -0.315789f, 0.27f, 0.12f },
+};
+
+/* n tilted by the waves' slope at p: the slope's component along the
+ * surface is subtracted from the normal. */
+static inline vector ripple_normal(const scene_material *m, vector p, vector n) {
+    float scale = m->ripple_scale > 1e-3f ? m->ripple_scale : 1.0f;
+    vector g = {0.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 4; i++) {
+        const float *w = RIPPLE_WAVES[i];
+        vector d = { w[0], w[1], w[2] };
+        float k = 2.0f * (float)M_PI / (w[3] * scale);
+        float omega = sqrtf(9.81f * k);
+        float phase = k * vector_dot(d, p) - omega * m->ripple_time;
+        g = vector_add(g, vector_scale(d, w[4] * cosf(phase)));
+    }
+    g = vector_scale(g, m->ripple_strength);
+    vector along = vector_sub(g, vector_scale(n, vector_dot(g, n)));
+    return vector_normalize(vector_sub(n, along));
+}
+
+/* The material of the primitive behind an object id, or NULL (sprites,
+ * raw-colour heightfields, out-of-range indices). */
+static const scene_material *hit_material(const scene *sc, uint32_t object_id) {
+    int i = (int)(object_id & 0xFFFFFFu);
+    int m = -1;
+    switch (rt_obj_kind(object_id)) {
+    case RT_OBJ_KIND_SPHERE:      if (i < sc->sphere_count)      m = sc->spheres[i].material; break;
+    case RT_OBJ_KIND_PLANE:       if (i < sc->plane_count)       m = sc->planes[i].material; break;
+    case RT_OBJ_KIND_DISC:        if (i < sc->disc_count)        m = sc->discs[i].material; break;
+    case RT_OBJ_KIND_CYLINDER:    if (i < sc->cylinder_count)    m = sc->cylinders[i].material; break;
+    case RT_OBJ_KIND_CONE:        if (i < sc->cone_count)        m = sc->cones[i].material; break;
+    case RT_OBJ_KIND_TORUS:       if (i < sc->torus_count)       m = sc->toruses[i].material; break;
+    case RT_OBJ_KIND_TRIANGLE:    if (i < sc->triangle_count)    m = sc->triangles[i].material; break;
+    case RT_OBJ_KIND_BOX:         if (i < sc->box_count)         m = sc->boxes[i].material; break;
+    case RT_OBJ_KIND_MESH:        if (i < sc->mesh_count)        m = sc->meshes[i].material_index; break;
+    case RT_OBJ_KIND_HEIGHTFIELD: if (i < sc->heightfield_count) m = sc->heightfields[i].material; break;
+    default: break;
+    }
+    return m >= 0 && m < sc->material_count ? &sc->materials[m] : NULL;
+}
+
 /* March a photon along its geodesic; defined below. Forward-declared so the
  * single tracer can call it for every leg. */
 static int geodesic_march(vector ro, vector rd, const scene *scene,
@@ -1707,6 +1758,13 @@ static void trace_primary(vector ro, vector rd,
             break;
         }
 
+        /* Ripples tilt the normal used for light and reflection; the
+         * true one still lifts the next ray off the surface. */
+        vector geo_normal = h.normal;
+        const scene_material *hm = hit_material(scene, h.object_id);
+        int rippled = hm && hm->ripple_strength > 0.0f;
+        if (rippled) h.normal = ripple_normal(hm, h.point, geo_normal);
+
         float shade = surface_shade(scene, &h, sbvh, mesh_world_inv, camera_origin);
 
         float dw = 1.0f - h.reflectivity;
@@ -1722,6 +1780,14 @@ static void trace_primary(vector ro, vector rd,
 
         float ndotrd = vector_dot(h.normal, rd_hit);
         rd = vector_normalize(vector_sub(rd_hit, vector_scale(h.normal, 2.0f * ndotrd)));
+        if (rippled) {
+            /* A tilted normal can bounce a grazing ray into the surface:
+             * keep it on the side it came from. */
+            vector out = vector_dot(geo_normal, rd_hit) < 0.0f
+                       ? geo_normal : vector_scale(geo_normal, -1.0f);
+            float d = vector_dot(rd, out);
+            if (d < 0.02f) rd = vector_normalize(vector_add(rd, vector_scale(out, 0.02f - d)));
+        }
         /* Offset along the surface normal, not the reflected
          * direction: at grazing reflection angles `rd` is nearly
          * tangent to the surface, so a tiny step along it leaves
@@ -1730,7 +1796,7 @@ static void trace_primary(vector ro, vector rd,
          * on spherical mirrors). The normal is always
          * perpendicular, so the offset clears the surface
          * regardless of bounce angle. */
-        ro = vector_add(h.point, vector_scale(h.normal, RT_REFLECT_EPSILON));
+        ro = vector_add(h.point, vector_scale(geo_normal, RT_REFLECT_EPSILON));
     }
 
     /* Edge case: the entire bounce budget was spent inside

@@ -85,6 +85,12 @@ typedef struct {
                                    * space (backward-compatible default). Set
                                    * per-frame to make textures follow the
                                    * primitive (e.g. a rolling marble). */
+    /* Ripples: the surface stays where it is (rays hit the flat
+     * primitive) but shading and reflection use a normal tilted by a
+     * few moving waves, so reflections shimmer like water. 0 = off. */
+    float          ripple_strength;  /* typical slope of the tilt (~0.05-0.2) */
+    float          ripple_scale;     /* longest wavelength, world units */
+    float          ripple_time;      /* seconds: advance it to animate */
 } scene_material;
 
 scene_material scene_material_default(void);

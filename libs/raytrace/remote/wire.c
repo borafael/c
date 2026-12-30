@@ -452,6 +452,8 @@ void rt_wire_encode_frame(rt_wire_encoder *e, const scene *s,
         net_put_i32(w, p->unlit); net_put_i32(w, p->portal_index);
         net_put_i32(w, p->no_shadow);
         for (int k = 0; k < 16; k++) net_put_f32(w, p->world_to_obj.m[k]);
+        net_put_f32(w, p->ripple_strength); net_put_f32(w, p->ripple_scale);
+        net_put_f32(w, p->ripple_time);
     }
     net_put_u32(w, (uint32_t)s->portal_count);
     for (int i = 0; i < s->portal_count; i++) {
@@ -830,7 +832,7 @@ int rt_wire_decode_frame(rt_wire_decoder *d, const uint8_t *payload, size_t len,
     for (int i = 0; i < n; i++) {
         s->blackholes[i].center = get_vec(r); s->blackholes[i].mass = net_get_f32(r);
     }
-    if ((n = GET_COUNT(r, s->materials, s->material_capacity, 98)) < 0) goto bad;
+    if ((n = GET_COUNT(r, s->materials, s->material_capacity, 110)) < 0) goto bad;
     s->material_count = n;
     for (int i = 0; i < n; i++) {
         scene_material *p = &s->materials[i];
@@ -840,6 +842,8 @@ int rt_wire_decode_frame(rt_wire_decoder *d, const uint8_t *payload, size_t len,
         p->unlit = net_get_i32(r); p->portal_index = net_get_i32(r);
         p->no_shadow = net_get_i32(r);
         for (int k = 0; k < 16; k++) p->world_to_obj.m[k] = net_get_f32(r);
+        p->ripple_strength = net_get_f32(r); p->ripple_scale = net_get_f32(r);
+        p->ripple_time = net_get_f32(r);
     }
     if ((n = GET_COUNT(r, s->portals, s->portal_capacity, 36)) < 0) goto bad;
     s->portal_count = n;
