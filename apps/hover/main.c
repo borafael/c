@@ -5,13 +5,14 @@
  * ramps and bridge edges throw you into the air and you fall for real;
  * leaving the road only costs time (rough ground is slow).
  *
+ * Levels:   --level field (default) | islands (road over the sea, a jump)
  * Window:   ./hover [--bot] [--shadows] [--cpu]
  * Headless: ./hover --sim SECONDS          bot laps, prints a summary
  *           ./hover --shot out.ppm [--at SECONDS] [--size WxH] [--overview]
  *           ./hover --bench FRAMES         CPU render timing (320x240, or --size)
  *
  * Keys: W/S or UP/DOWN thrust / brake-reverse, A/D or LEFT/RIGHT steer,
- * R respawn, B bot, K/L grip -/+, N/M gravity -/+, G shadows, P postfx,
+ * R respawn, O next level, B bot, K/L grip -/+, N/M gravity -/+, G shadows, P postfx,
  * I interlace, 1..6 resolution, Z zoom, TAB backend, H help, F11, ESC. */
 
 #include "game.h"
@@ -74,18 +75,23 @@ static int run_sim(course *c, float seconds) {
         float v = vector_magnitude(g.ship.vel);
         if (v > top) top = v;
     }
-    printf("course     %.0f m, %d solids\n", c->length, c->solid_count);
+    printf("course     %s, %.0f m, %d solids\n", course_level_name(c->level), c->length,
+           c->solid_count);
     printf("laps       %d in %.0f s\n", g.lap - 1, seconds);
     printf("best_lap   %.2f s\n", g.best_lap);
     printf("top_speed  %.0f km/h\n", top * 3.6f);
     printf("max_air    %.2f s\n", g.max_air);
     printf("walls      %d\n", g.walls);
     printf("respawns   %d\n", g.respawns);
+    if (c->water) printf("splashes   %d\n", g.splashes);
     return 0;
 }
 
-static void overview_camera(render_state *r) {
-    scene_camera_place(r->cam, (vector){0, 210, -190}, vector_normalize((vector){0, -1.0f, 0.9f}));
+static void overview_camera(render_state *r, const course *c) {
+    float span = fmaxf(c->map_max.x - c->map_min.x, c->map_max.z - c->map_min.z);
+    float k = span / 280.0f;
+    scene_camera_place(r->cam, (vector){0, 210 * k, -190 * k},
+                       vector_normalize((vector){0, -1.0f, 0.9f}));
 }
 
 static int run_shot(course *c, const char *path, float at, int w, int h, int shadows,
@@ -104,7 +110,7 @@ static int run_shot(course *c, const char *path, float at, int w, int h, int sha
         render_update(&r, &g, in, dt);
     }
     render_update(&r, &g, in, frames ? dt : 0);
-    if (overview) overview_camera(&r);
+    if (overview) overview_camera(&r, c);
 
     rt_renderer *rnd = rt_renderer_create(RT_BACKEND_CPU);
     uint32_t *px = calloc((size_t)w * h, sizeof(uint32_t));
@@ -234,9 +240,25 @@ static int run_window(course *c, int bot, int shadows, int force_cpu) {
             SDL_Keycode k = e.key.keysym.sym;
             if (k == SDLK_ESCAPE) running = 0;
             else if (k == SDLK_r) game_respawn(&g);
+            else if (k == SDLK_o) {
+                /* Next level: rebuild the course, the race and the scene. */
+                course_level next = (course_level)((c->level + 1) % COURSE_LEVELS);
+                render_free(&r);
+                course_free(c);
+                if (!course_build(c, next) || !render_init(&r, c)) {
+                    fprintf(stderr, "level: out of memory\n");
+                    running = 0;
+                    break;
+                }
+                render_set_shadows(&r, shadows);
+                game_init(&g, c);
+                snprintf(g.message, sizeof(g.message), "%s", course_level_name(next));
+                for (char *ch = g.message; *ch; ch++) if (*ch >= 'a' && *ch <= 'z') *ch -= 32;
+                g.message_time = 2.0f;
+            }
             else if (k == SDLK_b) bot = !bot;
             else if (k == SDLK_h) { help = !help; help_time = 0; }
-            else if (k == SDLK_g) render_set_shadows(&r, !r.shadows);
+            else if (k == SDLK_g) { shadows = !r.shadows; render_set_shadows(&r, shadows); }
             else if (k == SDLK_p) postfx = !postfx;
             else if (k == SDLK_z) { zoom = (zoom + 1) % 3; r.cam_zoom = ZOOMS[zoom]; }
             else if (k == SDLK_i) {
@@ -331,6 +353,7 @@ static int run_window(course *c, int bot, int shadows, int force_cpu) {
 int main(int argc, char **argv) {
     const char *shot = NULL;
     float sim = 0, at = 4.0f;
+    int level = COURSE_FIELD;
     int sized = 0, bench = 0, bot = 0, shadows = 1, cpu_only = 0, overview = 0, w = 640, h = 480;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -345,9 +368,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--no-shadows")) shadows = 0;
         else if (!strcmp(a, "--cpu")) cpu_only = 1;
         else if (!strcmp(a, "--overview")) overview = 1;
+        else if (!strcmp(a, "--level") && more) {
+            level = course_level_parse(argv[++i]);
+            if (level < 0) { fprintf(stderr, "unknown level %s (field, islands)\n", argv[i]); return 2; }
+        }
         else {
             fprintf(stderr,
-                    "usage: %s [--bot] [--no-shadows] [--cpu]\n"
+                    "usage: %s [--level field|islands] [--bot] [--no-shadows] [--cpu]\n"
                     "       %s --sim SECONDS | --bench FRAMES [--no-shadows]\n"
                     "       %s --shot out.ppm [--at SECONDS] [--size WxH] [--overview]\n",
                     argv[0], argv[0], argv[0]);
@@ -356,7 +383,7 @@ int main(int argc, char **argv) {
     }
 
     static course c;
-    if (!course_build(&c)) { fprintf(stderr, "course: out of memory\n"); return 1; }
+    if (!course_build(&c, (course_level)level)) { fprintf(stderr, "course: out of memory\n"); return 1; }
     int rc;
     if (sim > 0) rc = run_sim(&c, sim);
     else if (bench > 0) rc = run_bench(&c, bench, shadows, sized ? w : 320, sized ? h : 240);

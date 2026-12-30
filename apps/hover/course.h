@@ -18,7 +18,15 @@
  *
  * The centerline does NOT constrain the ship: it only answers "how far
  * round the lap are you" (progress, laps, respawn point, the bot's
- * line). */
+ * line).
+ *
+ * Levels:
+ *   COURSE_FIELD    the figure eight on grass (ground plane y = 0 is
+ *                   drivable rough ground everywhere).
+ *   COURSE_ISLANDS  a road on pillars over open sea between sand islands:
+ *                   y = 0 is water, not ground. A jump (ramp, then a gap
+ *                   with no road, then a lower landing) and the loop are
+ *                   speed checks; too slow and you're in the sea. */
 
 #include "vector.h"
 #include "scene.h"
@@ -26,9 +34,15 @@
 #define COURSE_ROAD_WIDTH    14.0f
 #define COURSE_SAMPLE_STEP    1.0f
 #define COURSE_MAX_SAMPLES 2048
-#define COURSE_MAX_SOLIDS  1024
+#define COURSE_MAX_SOLIDS  2048
 #define COURSE_GRID_CELL    12.0f
 #define COURSE_LOOP_RADIUS  13.0f
+
+typedef enum {
+    COURSE_FIELD = 0,
+    COURSE_ISLANDS,
+    COURSE_LEVELS
+} course_level;
 
 typedef enum {
     SURF_ROUGH = 0,   /* grass, dirt, hills: drivable, slow */
@@ -45,6 +59,7 @@ typedef enum {
 typedef enum {
     LOOK_ROAD = 0, LOOK_CURB_RED, LOOK_CURB_WHITE, LOOK_KICKER,
     LOOK_PILLAR, LOOK_HILL, LOOK_ROCK, LOOK_BARRIER, LOOK_START, LOOK_RAIL, LOOK_LOOP,
+    LOOK_SAND, LOOK_TRUNK, LOOK_LEAF, LOOK_COCONUT,
     LOOK_COUNT
 } solid_look;
 
@@ -64,8 +79,12 @@ typedef struct {
     vector up[COURSE_MAX_SAMPLES];      /* road surface normal (unit): world
                                          * up on flat road, radial in the loop */
     unsigned char in_loop[COURSE_MAX_SAMPLES];
+    unsigned char gap[COURSE_MAX_SAMPLES];  /* no road here (jump gap) */
     int    n;
     float  length;                      /* n * COURSE_SAMPLE_STEP */
+
+    course_level level;
+    int          water;    /* y = 0 is sea (not solid), else ground */
 
     course_solid solids[COURSE_MAX_SOLIDS];
     int          solid_count;
@@ -80,8 +99,11 @@ typedef struct {
     unsigned  stamp_now;
 } course;
 
-/* Build the one course. Returns 0 on allocation failure. */
-int  course_build(course *c);
+/* Build a level. Returns 0 on allocation failure. */
+int  course_build(course *c, course_level level);
+const char *course_level_name(course_level level);
+/* Level by name ("field", "islands"), or -1. */
+int  course_level_parse(const char *name);
 void course_free(course *c);
 
 typedef struct {
@@ -91,7 +113,7 @@ typedef struct {
 } course_hit;
 
 /* Closest hit along a ray (rd unit) within max_t, against the ground
- * plane and every solid. Uses the raytracer's own intersectors. */
+ * plane (not on a water level) and every solid. Uses the raytracer's own intersectors. */
 course_hit course_raycast(course *c, vector ro, vector rd, float max_t);
 
 /* Push a sphere out of everything it overlaps. For each contact, calls

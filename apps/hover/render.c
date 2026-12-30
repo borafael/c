@@ -92,6 +92,10 @@ int render_init(render_state *r, const course *c) {
     look_mat[LOOK_LOOP]       = mat(s, SC(70, 74, 88), SC(52, 56, 68), SCENE_TEX_NOISE, 0.8f, 0.0f, 0, 0);
     look_mat[LOOK_RAIL]       = mat(s, SC(200, 205, 215), SC(0, 0, 0), SCENE_TEX_NONE, 1, 0.55f, 0, 0);
     look_mat[LOOK_BARRIER]    = mat(s, SC(220, 70, 40), SC(240, 240, 240), SCENE_TEX_STRIPES, 3.0f, 0.0f, 0, 0);
+    look_mat[LOOK_SAND]       = mat(s, SC(226, 204, 150), SC(200, 178, 126), SCENE_TEX_NOISE, 2.5f, 0.0f, 0, 0);
+    look_mat[LOOK_TRUNK]      = mat(s, SC(120, 88, 58), SC(92, 66, 44), SCENE_TEX_STRIPES, 0.35f, 0.0f, 0, 0);
+    look_mat[LOOK_LEAF]       = mat(s, SC(52, 140, 50), SC(36, 104, 38), SCENE_TEX_NOISE, 0.6f, 0.0f, 0, 0);
+    look_mat[LOOK_COCONUT]    = mat(s, SC(92, 70, 40), SC(0, 0, 0), SCENE_TEX_NONE, 1, 0.0f, 0, 0);
 
     for (int i = 0; i < c->solid_count; i++) {
         const course_solid *so = &c->solids[i];
@@ -105,8 +109,11 @@ int render_init(render_state *r, const course *c) {
         }
     }
 
-    /* Ground: everywhere, drivable, rough. */
-    int m_ground = mat(s, SC(92, 120, 58), SC(118, 104, 64), SCENE_TEX_NOISE, 7.0f, 0.0f, 0, 0);
+    /* Ground: everywhere, drivable, rough; or the sea, a mirror-ish plane
+     * with a faint noise so speed still reads on it. */
+    int m_ground = c->water
+        ? mat(s, SC(20, 92, 118), SC(30, 112, 134), SCENE_TEX_NOISE, 5.0f, 0.30f, 0, 0)
+        : mat(s, SC(92, 120, 58), SC(118, 104, 64), SCENE_TEX_NOISE, 7.0f, 0.0f, 0, 0);
     scene_add_plane(s, (scene_plane){ .normal = {0, 1, 0}, .point = {0, 0, 0}, .material = m_ground });
 
     /* Sky + sun, baked into the background image. */
@@ -281,7 +288,7 @@ void render_hud(const render_state *r, const game *g, uint32_t *px, int w, int h
     if (help) {
         static const char *legend[] = {
             "W/S UP/DOWN THRUST/BRAKE", "A/D LEFT/RIGHT STEER", "R RESPAWN",
-            "K/L GRIP  N/M GRAVITY", "B BOT DRIVES", "G SHADOWS  P POSTFX",
+            "K/L GRIP  N/M GRAVITY", "B BOT DRIVES  O LEVEL", "G SHADOWS  P POSTFX",
             "I INTERLACE  1-6 RES", "Z ZOOM  TAB BACKEND", "F11 FULLSCREEN  ESC QUIT",
         };
         int n = (int)(sizeof(legend) / sizeof(legend[0]));

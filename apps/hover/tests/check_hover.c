@@ -8,7 +8,7 @@
 
 static course C;
 
-static void setup(void) { ck_assert(course_build(&C)); }
+static void setup(void) { ck_assert(course_build(&C, COURSE_FIELD)); }
 static void teardown(void) { course_free(&C); }
 
 static void run(hover_ship *s, const hover_params *p, hover_input in, float seconds) {
@@ -161,6 +161,80 @@ START_TEST(test_upside_down_respawns) {
 }
 END_TEST
 
+/* ------------------------------ islands ------------------------------ */
+
+static course I;
+
+static void setup_islands(void) { ck_assert(course_build(&I, COURSE_ISLANDS)); }
+static void teardown_islands(void) { course_free(&I); }
+
+static int gap_start(void) {
+    for (int i = 1; i < I.n; i++) if (I.gap[i] && !I.gap[i - 1]) return i;
+    return -1;
+}
+
+START_TEST(test_islands_layout) {
+    vector d = vector_sub(I.pos[0], I.pos[I.n - 1]);
+    ck_assert_float_lt(vector_magnitude(d), 1.5f * COURSE_SAMPLE_STEP);
+    ck_assert(I.water);
+    int gaps = 0, loops = 0;
+    for (int i = 0; i < I.n; i++) { gaps += I.gap[i]; loops += I.in_loop[i]; }
+    ck_assert_int_gt(gaps, 35);    /* a real jump */
+    ck_assert_int_gt(loops, 60);   /* and the loop */
+    /* Open sea isn't ground: a ray straight down finds nothing. */
+    course_hit h = course_raycast(&I, (vector){0, 20, 0}, (vector){0, -1, 0}, 40);
+    ck_assert_float_lt(h.t, 0);
+}
+END_TEST
+
+/* Everywhere but the gap there's road on top: no island pokes through,
+ * no slab missing. */
+START_TEST(test_islands_road_everywhere) {
+    for (int i = 0; i < I.n; i++) {
+        if (I.gap[i] || I.in_loop[i]) continue;
+        vector above = vector_add(I.pos[i], (vector){0, 2, 0});
+        course_hit h = course_raycast(&I, above, (vector){0, -1, 0}, 5);
+        ck_assert_msg(h.t > 0 && h.t < 2.05f && h.surface == SURF_ROAD,
+                      "no road under sample %d (t %.2f, surface %d)", i, h.t, h.surface);
+    }
+}
+END_TEST
+
+START_TEST(test_islands_bot_laps_cleanly) {
+    game g;
+    game_init(&g, &I);
+    for (int f = 0; f < 90 * 60 && g.lap < 3; f++)
+        game_update(&g, game_bot_input(&g), 1.0f / 60);
+    ck_assert_int_ge(g.lap, 3);
+    ck_assert_int_eq(g.respawns, 0);
+    ck_assert_int_eq(g.splashes, 0);
+    ck_assert_float_gt(g.max_air, 1.2f);   /* the jump */
+}
+END_TEST
+
+/* Too slow at the ramp: into the sea, back on the road far enough before
+ * the jump to clear it next time. */
+START_TEST(test_islands_slow_jump_splashes_then_clears) {
+    int g0 = gap_start();
+    ck_assert_int_gt(g0, 0);
+    game g;
+    game_init(&g, &I);
+    int s0 = g0 - 12;
+    hover_place(&g.ship, vector_add(I.pos[s0], (vector){0, 1.1f, 0}), I.tangent[s0]);
+    g.ship.vel = vector_scale(I.tangent[s0], 14.0f);
+    g.progress = s0;
+    g.last_road = s0;
+    int f = 0;
+    for (; f < 6 * 60 && g.splashes == 0; f++) game_update(&g, game_bot_input(&g), 1.0f / 60);
+    ck_assert_int_eq(g.splashes, 1);
+    ck_assert_int_lt(g.progress, g0 - 100);   /* a run-up, not the ramp */
+    /* From there the bot gets up to speed and makes it. */
+    for (int k = 0; k < 15 * 60; k++) game_update(&g, game_bot_input(&g), 1.0f / 60);
+    ck_assert_int_eq(g.splashes, 1);
+    ck_assert_int_gt(g.progress, g0 + 60);
+}
+END_TEST
+
 int main(void) {
     Suite *su = suite_create("hover");
     TCase *tc = tcase_create("core");
@@ -177,6 +251,14 @@ int main(void) {
     tcase_add_test(tc, test_bot_laps_cleanly);
     tcase_add_test(tc, test_upside_down_respawns);
     suite_add_tcase(su, tc);
+    TCase *ti = tcase_create("islands");
+    tcase_add_checked_fixture(ti, setup_islands, teardown_islands);
+    tcase_set_timeout(ti, 30);
+    tcase_add_test(ti, test_islands_layout);
+    tcase_add_test(ti, test_islands_road_everywhere);
+    tcase_add_test(ti, test_islands_bot_laps_cleanly);
+    tcase_add_test(ti, test_islands_slow_jump_splashes_then_clears);
+    suite_add_tcase(su, ti);
     SRunner *sr = srunner_create(su);
     srunner_run_all(sr, CK_NORMAL);
     int failed = srunner_ntests_failed(sr);

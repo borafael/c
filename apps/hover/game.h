@@ -23,6 +23,8 @@ typedef struct {
     float lap_time, best_lap, last_lap, race_time;
     int   wrong_way;
     float upset_time;      /* upside down / stuck timer */
+    float off_time;        /* on sand below the road (water levels) */
+    int   splashes;        /* fell in the sea */
     int   respawns;
     int   walls;           /* wall hits (rising edges) */
     int   wall_prev;

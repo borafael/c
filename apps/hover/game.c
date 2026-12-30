@@ -5,6 +5,9 @@
 #include <string.h>
 
 #define SPAWN_INDEX 6
+/* A respawn needs this many samples of road before a speed check (the
+ * loop, a jump) to get back up to speed. */
+#define RUN_UP 150
 
 static void place_at(game *g, int idx) {
     course *c = g->c;
@@ -15,6 +18,29 @@ static void place_at(game *g, int idx) {
     g->progress = idx;
     g->accum = 0;
     g->upset_time = 0;
+    g->off_time = 0;
+}
+
+static int speed_check(const course *c, int i) {
+    i = ((i % c->n) + c->n) % c->n;
+    return c->in_loop[i] || c->gap[i];
+}
+
+/* Where to respawn: the last road you were on, moved back far enough to
+ * build speed for a loop or jump just ahead, but never back across the
+ * line (that would count a lap). */
+static int respawn_point(const game *g) {
+    const course *c = g->c;
+    int idx = g->last_road;
+    for (int k = 0; k < RUN_UP; k++) {
+        if (!speed_check(c, idx + k)) continue;
+        int back = idx + k - RUN_UP;
+        if (idx >= SPAWN_INDEX && back < SPAWN_INDEX) back = SPAWN_INDEX;
+        if (back < 0) return idx;
+        while (back > SPAWN_INDEX && speed_check(c, back)) back--;
+        return back < idx ? back : idx;
+    }
+    return idx;
 }
 
 void game_init(game *g, course *c) {
@@ -30,7 +56,7 @@ void game_init(game *g, course *c) {
 }
 
 void game_respawn(game *g) {
-    place_at(g, g->last_road);
+    place_at(g, respawn_point(g));
     g->respawns++;
     snprintf(g->message, sizeof(g->message), "RESPAWN");
     g->message_time = 1.0f;
@@ -94,6 +120,24 @@ void game_update(game *g, hover_input in, float frame_dt) {
     if (upset || stuck) g->upset_time += frame_dt;
     else g->upset_time = 0;
     if (g->upset_time > (upset ? 1.5f : 3.0f) || s->pos.y < -20.0f) game_respawn(g);
+
+    if (g->c->water) {
+        /* Into the sea: splash, back on the road. */
+        if (s->pos.y < 0.4f) {
+            g->splashes++;
+            game_respawn(g);
+            snprintf(g->message, sizeof(g->message), "SPLASH");
+            g->message_time = 1.2f;
+            g->flash = 0.2f;
+            return;
+        }
+        /* Landed on an island under the road: no way back up, so after
+         * a moment put the ship back on it. */
+        int below = s->contacts > 0 && s->on_road == 0 &&
+                    s->pos.y < g->c->pos[g->progress].y - 2.5f;
+        g->off_time = below ? g->off_time + frame_dt : 0;
+        if (g->off_time > 2.0f) game_respawn(g);
+    }
 }
 
 hover_input game_bot_input(const game *g) {
@@ -130,10 +174,10 @@ hover_input game_bot_input(const game *g) {
     if (steer > 1) steer = 1;
     if (steer < -1) steer = -1;
     in.steer = steer;
-    /* Never lift near or in the loop: it needs the speed. */
-    int loop_ahead = 0;
-    for (int k = 0; k <= 60; k += 5) loop_ahead |= c->in_loop[(g->progress + k) % c->n];
-    if (loop_ahead) return in;
+    /* Never lift near or in the loop or a jump: they need the speed. */
+    int check_ahead = 0;
+    for (int k = 0; k <= 60; k += 5) check_ahead |= speed_check(c, g->progress + k);
+    if (check_ahead) return in;
     if (fabsf(ang) > 0.6f && speed > 20.0f) in.throttle = -0.3f;
     else if (fabsf(ang) > 0.35f) in.throttle = 0.5f;
     return in;

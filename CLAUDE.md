@@ -108,6 +108,17 @@ C monorepo using GNU Autotools for build management. Experimental project for le
 │   │                     #   Sky + sun are baked once into an equirect
 │   │                     #   background (rt_material_color), not world-sized
 │   │                     #   spheres every ray's BVH walk would pay for (~12%).
+│   │                     #   Levels (--level, O cycles in the window):
+│   │                     #   field (above) and islands: road on pillars over
+│   │                     #   open sea between sand-dome islands with palms;
+│   │                     #   y = 0 is water (course.water: not solid, touch
+│   │                     #   it = SPLASH respawn). A jump = ramp + SEG_GAP
+│   │                     #   control segment (course.gap[], no road; needs
+│   │                     #   ~105 km/h), the loop (rails run on 40 m past it
+│   │                     #   over the sea). Respawns roll back RUN_UP samples
+│   │                     #   before a loop / gap so you can get up to speed.
+│   │                     #   Sea is a flat reflective plane: a heightfield sea
+│   │                     #   measured 2.7-7x the frame time (grid DDA, no BVH).
 │   │                     #   --sim S (bot laps), --shot out.ppm [--at S]
 │   │                     #   [--overview], --bench N; CHECK tests.
 │   ├── kmeans/           # K-means clustering animated in 3D: points as
@@ -402,7 +413,7 @@ The natural entry point is `apps/showcase` — it cycles through every postfx mo
 ./apps/nbody/nbody                       # N-Body — ESC quit, R reset (-G GPU backend)
 ./apps/barrier/barrier                   # Game prototype
 ./apps/racer/racer                       # Anti-grav racer prototype (A/D strafe, W/S boost/brake)
-./apps/hover/hover                       # Hovercraft racer, real gravity (W/S thrust/brake, A/D steer, R respawn, B bot, K/L grip, N/M gravity, G shadows, H help; --sim S, --shot out.ppm, --bench N)
+./apps/hover/hover                       # Hovercraft racer, real gravity (--level field|islands, O next level; W/S thrust/brake, A/D steer, R respawn, B bot, K/L grip, N/M gravity, G shadows, H help; --sim S, --shot out.ppm, --bench N)
 ./apps/ricochet/ricochet                 # Sphere FPS: title menu (START / HIGH SCORES / OPTIONS / QUIT), ESC or P pauses (WASD + mouse, hold LMB/SPACE to fire, hold RMB/G to charge a grenade and release to throw it (bursts on first contact into N of your spheres; wheel or Q/E sets N), walk over spheres to recollect, R restart, V cycle render resolution, TAB CPU/GPU; GPU by default when available; --cpu, --bot (skips the title), --fullscreen, --no-reflections, --ammo N magazine size (default 40), --start-ammo N rounds in hand at start, rest scattered on the floor, --wave N starting wave, --level FILE, F5 reloads the level file)
 ./apps/soccer/soccer                     # Sphere soccer (title menu: mode, teams, players, minutes, side; WASD move, SHIFT sprint, J pass, hold K shoot, SPACE slide, L switch, C camera, B replay, F figures, G shadows, N night, M practice, ESC/P pause menu; --home/--away CODE, --players N, --practice, --demo preset the menu, --night floodlights, --shadows, --figures, --no-menu skips it, --list-teams)
 ./apps/outpost/outpost                   # Top-down jeep on an island base (WASD/arrows, SPACE handbrake, -/= zoom, M minimap)

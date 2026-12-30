@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* ---------------------------------------------------------------------
- * Layout
+ * Field layout
  *
  * A figure eight: the start straight runs east at ground level; the east
  * lobe turns left (270 deg) over a crest; the road then runs south along
@@ -20,13 +20,14 @@
  * z = -LOOP_SHIFT/2, so the straight is offset on either side of it.
  *
  * Control points are (x, y, z, flag); y is the road surface height above
- * the ground. flag 1 marks the segment from that point to the next as the
- * loop (entry point, exit point). Spacing ~35 m keeps uniform Catmull-Rom
- * well behaved.
+ * the ground. flag marks the segment from that point to the next:
+ * SEG_LOOP = the loop (entry point, exit point), SEG_GAP = no road (a
+ * jump). Spacing ~35 m keeps uniform Catmull-Rom well behaved.
  * ------------------------------------------------------------------- */
-#define LOOP_SHIFT 16.0f
+#define SEG_LOOP 1
+#define SEG_GAP  2
 #define LOOP_X    -55.0f
-static const float CTRL[][4] = {
+static const float FIELD_CTRL[][4] = {
     {  40, 0.0f,  -8, 0 }, {  70, 0.0f,  -5, 0 },
     { 100, 1.5f,  12, 0 }, { 108, 4.0f,  45, 0 }, {  88, 2.0f,  78, 0 },
     {  52, 0.0f,  96, 0 }, {  18, 0.0f,  92, 0 },
@@ -37,7 +38,47 @@ static const float CTRL[][4] = {
     { -85, 0.0f,   8, 0 }, { LOOP_X, 0.0f, 8, 1 }, { LOOP_X, 0.0f, -8, 0 },
     { -25, 0.0f,  -8, 0 }, {  10, 0.0f,  -8, 0 },
 };
-#define CTRL_N ((int)(sizeof(CTRL) / sizeof(CTRL[0])))
+
+/* ---------------------------------------------------------------------
+ * Islands layout
+ *
+ * Three sand islands in open sea: A in the south (start), C in the
+ * north-east, B in the north-west. The road stands on pillars 6-14 m
+ * above the water the whole way round, anticlockwise:
+ *
+ *   start on A heading east -> swing north over the sea -> the JUMP
+ *   (ramp, a 35 m gap, landing 3 m lower) -> over C, turning west ->
+ *   a long bridge along the north with a crest -> over B, turning
+ *   south -> curve east onto the loop straight -> the LOOP -> back
+ *   onto A and the line.
+ *
+ * Jump: off a 0.2 rad ramp you need ~30 m/s (108 km/h) to clear it.
+ * ------------------------------------------------------------------- */
+static const float ISLANDS_CTRL[][4] = {
+    {   -5,  8.0f, -120, 0 }, {   25,  8.5f, -122, 0 }, {   55,  9.0f, -118, 0 },
+    {   85, 10.0f, -105, 0 }, {  110, 11.0f,  -80, 0 }, {  127, 12.0f,  -50, 0 },
+    {  135, 12.5f,  -20, SEG_GAP }, {  141,  9.5f,   25, 0 },
+    {  151,  9.5f,   52, 0 }, {  165, 10.0f,   80, 0 }, {  155, 10.5f,  110, 0 },
+    {  125, 11.0f,  128, 0 }, {   90, 12.0f,  138, 0 }, {   50, 13.0f,  142, 0 },
+    {   10, 14.0f,  142, 0 }, {  -30, 13.0f,  140, 0 }, {  -70, 12.0f,  135, 0 },
+    { -110, 11.0f,  125, 0 }, { -145, 10.0f,  110, 0 }, { -178,  9.5f,   85, 0 },
+    { -192,  9.0f,   50, 0 }, { -190,  8.5f,   10, 0 }, { -178,  8.0f,  -30, 0 },
+    { -155,  8.0f,  -70, 0 }, { -128,  8.0f, -105, 0 }, { -105,  8.0f, -128, 0 },
+    {  -85,  8.0f, -136, 0 }, {  -60,  8.0f, -136, SEG_LOOP }, {  -60,  8.0f, -120, 0 },
+    {  -35,  8.0f, -120, 0 },
+};
+
+/* Islands: domes of sunk spheres {x, z, radius, height above the sea}. */
+static const float ISLANDS[][4] = {
+    {    0, -122, 70, 6.5f }, {  -38, -138, 50, 4.0f }, {   40, -142, 50, 4.0f },
+    {  178,   48, 70, 6.5f }, {  158,   88, 50, 4.0f },
+    { -168,   92, 70, 6.5f }, { -130,  122, 50, 4.0f },
+};
+
+/* The level being built (course_build sets it; the build is single-threaded). */
+static const float (*CTRL)[4];
+static int CTRL_N;
+#define CTRL_MAX 64
 
 /* Road surface sits a little above its nominal height so ground-level
  * road never coincides with the ground plane. */
@@ -47,6 +88,12 @@ static const float CTRL[][4] = {
 #define CURB_W         0.9f
 #define CURB_H         0.06f
 #define RAIL_H         1.0f
+/* Over the sea the loop's rails run on past it (and a little before it):
+ * the ship leaves the loop's bottom with its springs loaded and a few
+ * degrees of yaw, and nothing below would catch it. Taller there. */
+#define RAIL_RUN_OUT   40
+#define RAIL_RUN_IN    15
+#define RAIL_RUN_H     1.6f
 
 static vector V(float x, float y, float z) { return (vector){x, y, z}; }
 static int wrap_ctrl(int i) { return ((i % CTRL_N) + CTRL_N) % CTRL_N; }
@@ -54,7 +101,8 @@ static vector ctrl(int i) {
     i = wrap_ctrl(i);
     return V(CTRL[i][0], CTRL[i][1], CTRL[i][2]);
 }
-static int is_loop_seg(int i) { return CTRL[wrap_ctrl(i)][3] != 0; }
+static int is_loop_seg(int i) { return CTRL[wrap_ctrl(i)][3] == SEG_LOOP; }
+static int is_gap_seg(int i)  { return CTRL[wrap_ctrl(i)][3] == SEG_GAP; }
 
 static vector catmull(vector p0, vector p1, vector p2, vector p3, float t) {
     float t2 = t * t, t3 = t2 * t;
@@ -71,13 +119,13 @@ static vector catmull(vector p0, vector p1, vector p2, vector p3, float t) {
 static float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
 
 enum { DENSE_PER = 200, DENSE_LOOP = 600 };
-#define DENSE_MAX (CTRL_N * DENSE_PER + DENSE_LOOP + 1)
+#define DENSE_MAX (CTRL_MAX * DENSE_PER + DENSE_LOOP + 1)
 
 /* Dense polyline (positions, up hints, loop flags), then resample at
  * uniform arc length. */
 static void build_centerline(course *c) {
     static vector dense[DENSE_MAX], dup[DENSE_MAX];
-    static unsigned char dloop[DENSE_MAX];
+    static unsigned char dloop[DENSE_MAX], dgap[DENSE_MAX];
     static float  cum[DENSE_MAX];
     int nd = 0;
     for (int i = 0; i < CTRL_N; i++) {
@@ -97,6 +145,7 @@ static void build_centerline(course *c) {
                 dense[nd] = p;
                 dup[nd] = vector_add(vector_scale(fwd, -sinf(th)), V(0, cosf(th), 0));
                 dloop[nd] = 1;
+                dgap[nd] = 0;
                 nd++;
             }
             continue;
@@ -109,12 +158,15 @@ static void build_centerline(course *c) {
             dense[nd] = catmull(p0, p1, p2, p3, (float)k / DENSE_PER);
             dup[nd] = V(0, 1, 0);
             dloop[nd] = 0;
+            /* The gap's end points keep road: only its inside is open. */
+            dgap[nd] = is_gap_seg(i) && k > 0;
             nd++;
         }
     }
     dense[nd] = dense[0];
     dup[nd] = dup[0];
     dloop[nd] = dloop[0];
+    dgap[nd] = 0;
     cum[0] = 0;
     for (int i = 1; i <= nd; i++)
         cum[i] = cum[i - 1] + vector_magnitude(vector_sub(dense[i], dense[i - 1]));
@@ -135,6 +187,7 @@ static void build_centerline(course *c) {
         c->pos[i] = vector_add(p, vector_scale(u, ROAD_LIFT));
         c->up[i] = u;
         c->in_loop[i] = dloop[j] || dloop[j + 1];
+        c->gap[i] = dgap[j] && dgap[j + 1];
     }
     c->n = n;
     c->length = total;
@@ -209,14 +262,37 @@ static int clear_of_low_road(const course *c, vector p, float max_y, float clear
     return 1;
 }
 
+/* Within the rail run-out / run-in of the loop (water levels only)? */
+static int near_loop(const course *c, int i) {
+    if (!c->water) return 0;
+    for (int k = 1; k <= RAIL_RUN_OUT; k++)
+        if (c->in_loop[((i - k) % c->n + c->n) % c->n]) return 1;
+    for (int k = 1; k <= RAIL_RUN_IN; k++)
+        if (c->in_loop[(i + k) % c->n]) return 1;
+    return 0;
+}
+
+static void add_rails(course *c, vector mid, vector right, vector up, vector fwd,
+                      float half_len, float h) {
+    const float hw = COURSE_ROAD_WIDTH * 0.5f;
+    for (int side = -1; side <= 1; side += 2) {
+        vector top = vector_add(mid, vector_scale(right, side * (hw + 0.25f)));
+        top = vector_add(top, vector_scale(up, h));
+        add_box(c, frame_box(top, right, up, fwd, V(0.25f, (h + ROAD_THICK) * 0.5f, half_len)),
+                SURF_WALL, LOOK_RAIL);
+    }
+}
+
 static void build_road(course *c) {
     const float hw = COURSE_ROAD_WIDTH * 0.5f;
     int seg_idx = 0;
     for (int i = 0; i < c->n; seg_idx++) {
+        if (c->gap[i]) { i++; continue; }
         int loop = c->in_loop[i];
         int step = loop ? 1 : ROAD_SEG;
-        if (!loop) {   /* don't let a 4-sample slab run into the loop */
-            while (step > 1 && c->in_loop[(i + step) % c->n]) step--;
+        if (!loop) {   /* don't let a 4-sample slab run into the loop or a gap */
+            while (step > 1 && (c->in_loop[(i + step) % c->n] || c->gap[(i + step) % c->n]))
+                step--;
         }
         int i1 = i + step;
         if (i1 > c->n) i1 = c->n;
@@ -239,13 +315,9 @@ static void build_road(course *c) {
 
         if (loop) {
             /* Rails on both edges guide you round; they can't hold you up. */
-            for (int side = -1; side <= 1; side += 2) {
-                vector top = vector_add(mid, vector_scale(right, side * (hw + 0.25f)));
-                top = vector_add(top, vector_scale(up, RAIL_H));
-                add_box(c, frame_box(top, right, up, fwd,
-                                     V(0.25f, (RAIL_H + ROAD_THICK) * 0.5f, half_len)),
-                        SURF_WALL, LOOK_RAIL);
-            }
+            add_rails(c, mid, right, up, fwd, half_len, RAIL_H);
+        } else if (near_loop(c, i)) {
+            add_rails(c, mid, right, up, fwd, half_len, RAIL_RUN_H);
         } else {
             /* Curbs: thin strips on both edges, alternating red / white. */
             solid_look curb = (seg_idx & 1) ? LOOK_CURB_RED : LOOK_CURB_WHITE;
@@ -258,8 +330,9 @@ static void build_road(course *c) {
             }
         }
 
-        /* Pillars under raised road, where they don't stand on lower road. */
-        if (!loop && mid.y > 3.0f && seg_idx % 5 == 0) {
+        /* Pillars under raised road (and the bottom of a raised loop),
+         * where they don't stand on lower road. */
+        if ((!loop || up.y > 0.95f) && mid.y > 3.0f && seg_idx % 5 == 0) {
             for (int side = -1; side <= 1; side += 2) {
                 vector base = vector_add(mid, vector_scale(right, side * (hw - 1.2f)));
                 float top_y = base.y - ROAD_THICK;
@@ -292,7 +365,7 @@ static void add_kicker(course *c, int i, float length, float angle, float width)
     add_box(c, b, SURF_ROAD, LOOK_KICKER);
 }
 
-static void build_scenery(course *c) {
+static void build_field_scenery(course *c) {
     /* Infield hills: big spheres mostly underground. Drivable shortcuts,
      * but rough (slow) surface. */
     add_sphere(c, V(55, -32, 45), 40, SURF_ROUGH, LOOK_HILL);
@@ -320,6 +393,107 @@ static void build_scenery(course *c) {
     add_box(c, scene_box_aabb(V(mn.x, -1, mx.z - t), V(mx.x, h, mx.z), 0), SURF_WALL, LOOK_BARRIER);
     add_box(c, scene_box_aabb(V(mn.x, -1, mn.z), V(mn.x + t, h, mx.z), 0), SURF_WALL, LOOK_BARRIER);
     add_box(c, scene_box_aabb(V(mx.x - t, -1, mn.z), V(mx.x, h, mx.z), 0), SURF_WALL, LOOK_BARRIER);
+}
+
+/* Height of the island surface at (x, z), or -1 over open sea. */
+static float island_height(float x, float z) {
+    float best = -1.0f;
+    for (size_t k = 0; k < sizeof(ISLANDS) / sizeof(ISLANDS[0]); k++) {
+        float dx = x - ISLANDS[k][0], dz = z - ISLANDS[k][1], R = ISLANDS[k][2];
+        float d2 = dx * dx + dz * dz;
+        if (d2 >= R * R) continue;
+        float y = ISLANDS[k][3] - R + sqrtf(R * R - d2);
+        if (y > best) best = y;
+    }
+    return best;
+}
+
+/* Box of half extents `half` along axes (ux, uy, uz), centred at `center`. */
+static scene_box axes_box(vector center, vector ux, vector uy, vector uz, vector half) {
+    scene_box b;
+    b.center = center; b.half_extents = half;
+    b.ux = ux; b.uy = uy; b.uz = uz;
+    b.material = 0;
+    return b;
+}
+
+/* A palm: three trunk segments bending away along `lean`, a coconut
+ * cluster and six drooping fronds. */
+static void add_palm(course *c, vector base, float lean, float height) {
+    vector ld = V(cosf(lean), 0, sinf(lean));
+    float seg = height / 3.0f;
+    vector p = base;
+    vector a = V(0, 1, 0);
+    for (int k = 0; k < 3; k++) {
+        float tilt = 0.08f + 0.11f * (float)k;
+        a = vector_normalize(vector_add(vector_scale(ld, sinf(tilt)), V(0, cosf(tilt), 0)));
+        vector ux = vector_normalize(vector_cross(a, V(0, 0, 1)));
+        vector uz = vector_cross(ux, a);
+        add_box(c, axes_box(vector_add(p, vector_scale(a, seg * 0.5f)), ux, a, uz,
+                            V(0.24f - 0.03f * (float)k, seg * 0.5f + 0.05f, 0.24f - 0.03f * (float)k)),
+                SURF_WALL, LOOK_TRUNK);
+        p = vector_add(p, vector_scale(a, seg));
+    }
+    add_sphere(c, vector_sub(p, V(0, 0.25f, 0)), 0.45f, SURF_WALL, LOOK_COCONUT);
+    for (int k = 0; k < 6; k++) {
+        float az = lean + (float)k * (2.0f * (float)M_PI / 6.0f) + 0.3f;
+        vector d = V(cosf(az), 0, sinf(az));
+        float droop = 0.35f + 0.08f * (float)(k & 1);
+        vector fwd = vector_add(vector_scale(d, cosf(droop)), V(0, -sinf(droop), 0));
+        vector up = vector_add(vector_scale(d, sinf(droop)), V(0, cosf(droop), 0));
+        vector right = vector_cross(up, fwd);
+        add_box(c, axes_box(vector_add(p, vector_scale(fwd, 1.9f)), right, up, fwd,
+                            V(0.55f, 0.05f, 1.9f)),
+                SURF_WALL, LOOK_LEAF);
+    }
+}
+
+/* Horizontal distance from (x, z) to the nearest centerline sample. */
+static float road_distance(const course *c, float x, float z) {
+    float best = 1e30f;
+    for (int i = 0; i < c->n; i++) {
+        float dx = c->pos[i].x - x, dz = c->pos[i].z - z;
+        float d2 = dx * dx + dz * dz;
+        if (d2 < best) best = d2;
+    }
+    return sqrtf(best);
+}
+
+static void build_islands_scenery(course *c) {
+    for (size_t k = 0; k < sizeof(ISLANDS) / sizeof(ISLANDS[0]); k++) {
+        float R = ISLANDS[k][2];
+        add_sphere(c, V(ISLANDS[k][0], ISLANDS[k][3] - R, ISLANDS[k][1]), R,
+                   SURF_ROUGH, LOOK_SAND);
+    }
+    /* Palms on rings round each island's summit, clear of the road (the
+     * fronds span ~4 m) and above the waterline. Deterministic jitter. */
+    unsigned seed = 12345u;
+    for (size_t k = 0; k < sizeof(ISLANDS) / sizeof(ISLANDS[0]); k++) {
+        if (ISLANDS[k][2] < 60.0f) continue;   /* main domes only, 8 each */
+        int palms = 0;
+        for (int ring = 1; ring <= 3 && palms < 8; ring++) {
+            int per = 3 + ring * 2;
+            for (int j = 0; j < per; j++) {
+                seed = seed * 1103515245u + 12345u;
+                float jit = (float)((seed >> 16) & 1023) / 1023.0f;
+                float ang = (float)j / per * 2.0f * (float)M_PI + jit;
+                float rad = ring * 7.0f + jit * 3.0f;
+                float x = ISLANDS[k][0] + rad * cosf(ang), z = ISLANDS[k][1] + rad * sinf(ang);
+                float y = island_height(x, z);
+                if (y < 0.8f) continue;
+                if (road_distance(c, x, z) < COURSE_ROAD_WIDTH * 0.5f + 6.0f) continue;
+                add_palm(c, V(x, y - 0.3f, z), ang + jit, 6.0f + 2.0f * jit);
+                if (++palms >= 8) break;
+            }
+        }
+    }
+}
+
+/* The jump: a ramp ending at the first sample of each gap. */
+static void build_jumps(course *c) {
+    for (int i = 1; i < c->n; i++)
+        if (c->gap[i] && !c->gap[i - 1])
+            add_kicker(c, i - 8, 8.2f, 0.2f, COURSE_ROAD_WIDTH);
 }
 
 static int build_grid(course *c) {
@@ -361,15 +535,43 @@ static int build_grid(course *c) {
     return 1;
 }
 
-int course_build(course *c) {
+static const char *const LEVEL_NAMES[COURSE_LEVELS] = { "field", "islands" };
+
+const char *course_level_name(course_level level) {
+    return level >= 0 && level < COURSE_LEVELS ? LEVEL_NAMES[level] : "?";
+}
+
+int course_level_parse(const char *name) {
+    for (int k = 0; k < COURSE_LEVELS; k++)
+        if (!strcmp(name, LEVEL_NAMES[k])) return k;
+    return -1;
+}
+
+int course_build(course *c, course_level level) {
     memset(c, 0, sizeof(*c));
+    c->level = level;
+    if (level == COURSE_ISLANDS) {
+        CTRL = ISLANDS_CTRL;
+        CTRL_N = (int)(sizeof(ISLANDS_CTRL) / sizeof(ISLANDS_CTRL[0]));
+        c->water = 1;
+        c->map_min = V(-230, 0, -190);
+        c->map_max = V(230, 0, 190);
+    } else {
+        CTRL = FIELD_CTRL;
+        CTRL_N = (int)(sizeof(FIELD_CTRL) / sizeof(FIELD_CTRL[0]));
+        c->map_min = V(-140, 0, -130);
+        c->map_max = V(140, 0, 130);
+    }
     build_centerline(c);
-    c->map_min = V(-140, 0, -130);
-    c->map_max = V(140, 0, 130);
     build_road(c);
-    /* Kicker on the start straight, just past the bridge. */
-    add_kicker(c, course_nearest(c, V(15, ROAD_LIFT, -8), -1, 0), 6.0f, 0.12f, 8.0f);
-    build_scenery(c);
+    if (level == COURSE_ISLANDS) {
+        build_jumps(c);
+        build_islands_scenery(c);
+    } else {
+        /* Kicker on the start straight, just past the bridge. */
+        add_kicker(c, course_nearest(c, V(15, ROAD_LIFT, -8), -1, 0), 6.0f, 0.12f, 8.0f);
+        build_field_scenery(c);
+    }
     return build_grid(c);
 }
 
@@ -452,12 +654,15 @@ static void ray_visit(course *c, int s, void *user) {
 
 course_hit course_raycast(course *c, vector ro, vector rd, float max_t) {
     ray_q q = { ro, rd, max_t, { -1.0f, V(0, 1, 0), SURF_ROUGH } };
-    /* Ground plane y = 0 (an origin below it is fully compressed). */
-    if (ro.y < 0) {
+    /* Ground plane y = 0 (an origin below it is fully compressed). The
+     * sea isn't solid: the game catches you when you touch it. */
+    if (c->water) {
+        /* no ground */
+    } else if (ro.y < 0) {
         q.hit.t = 0.0f; q.hit.normal = V(0, 1, 0); q.hit.surface = SURF_ROUGH;
         return q.hit;
     }
-    if (rd.y < -1e-6f) {
+    if (!c->water && rd.y < -1e-6f) {
         float t = -ro.y / rd.y;
         if (t < max_t) { q.hit.t = t; q.hit.normal = V(0, 1, 0); q.hit.surface = SURF_ROUGH; }
     }
@@ -513,7 +718,7 @@ static void sphere_visit(course *c, int s, void *user) {
 int course_sphere_contacts(course *c, vector center, float radius,
                            course_contact_fn cb, void *user) {
     sph_q q = { center, radius, cb, user, 0 };
-    if (center.y < radius) {
+    if (!c->water && center.y < radius) {
         cb(user, V(0, 1, 0), radius - center.y, SURF_ROUGH);
         q.count++;
     }
