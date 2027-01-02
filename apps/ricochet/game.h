@@ -57,6 +57,7 @@
 #define GRENADE_V_MAX   26.0f   /* ... and at full power */
 #define GRENADE_LOFT    0.30f   /* added to the aim's up component: an arc */
 #define GRENADE_BURST_V 24.0f   /* speed of the balls it sprays */
+#define GRENADE_FLAT    0.25f   /* their vertical spread, squashed by this */
 #define GRENADE_LIFE    6.0f    /* safety: bursts in the air after this */
 #define GRENADE_DEFAULT_PAYLOAD 10
 

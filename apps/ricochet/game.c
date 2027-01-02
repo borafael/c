@@ -426,7 +426,9 @@ static void slide_off_box_tops(game *g, float dt) {
 
 /* Spray the payload out of the grenade as ordinary balls: a dome off the
  * surface it hit (floor, wall, crate, pillar), every way off a body (an
- * enemy, a ball, or bursting in mid-air). */
+ * enemy, a ball, or bursting in mid-air). Either way squashed into a low
+ * fan (GRENADE_FLAT), so the balls sweep through the enemies around it
+ * instead of mostly flying over their heads. */
 static void grenade_burst(game *g) {
     grenade *gr = &g->gren;
     physics_world *w = g->phys;
@@ -446,6 +448,8 @@ static void grenade_burst(game *g) {
         float dn = vector_dot(d, n);
         if (dome && dn < 0) d = vector_sub(d, vector_scale(n, 2.0f * dn));
         if (dome) d = vector_normalize(vector_add(d, vector_scale(n, 0.3f)));
+        d.y = dome ? fabsf(d.y) * GRENADE_FLAT + 0.05f : d.y * GRENADE_FLAT;
+        d = vector_normalize(d);
         vector bp = vector_add(p, vector_scale(d, spread));
         if (bp.y < BALL_R + 0.01f) bp.y = BALL_R + 0.01f;
         clamp_arena(g, &bp, BALL_R);
