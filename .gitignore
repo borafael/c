@@ -117,7 +117,7 @@ apps/marble/marble
 libs/raytrace/tests/check_geodesic
 libs/raytrace/tests/check_scene_bvh
 libs/raytrace/tests/check_shadows
-libs/raytrace/tests/check_ripples
+libs/raytrace/tests/check_bump
 apps/portals/portals
 apps/portal_disc/portal_disc
 apps/portal_mesh/portal_mesh

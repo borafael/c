@@ -120,8 +120,8 @@ int render_init(render_state *r, const course *c) {
     r->m_sea = -1;
     if (c->water) {
         /* Ripples: the plane stays flat, its reflections shimmer. */
-        s->materials[m_ground].ripple_strength = SEA_RIPPLE;
-        s->materials[m_ground].ripple_scale = SEA_RIPPLE_SCALE;
+        s->materials[m_ground].bump = (scene_bump){
+            SCENE_BUMP_RIPPLES, SEA_RIPPLE, SEA_RIPPLE_SCALE, 0.0f };
         r->m_sea = m_ground;
     }
     scene_add_plane(s, (scene_plane){ .normal = {0, 1, 0}, .point = {0, 0, 0}, .material = m_ground });
@@ -209,7 +209,7 @@ static void pose_ship(render_state *r, const hover_ship *sh, float throttle) {
 void render_update(render_state *r, const game *g, hover_input in, float dt) {
     const hover_ship *sh = &g->ship;
     pose_ship(r, sh, in.throttle);
-    if (r->m_sea >= 0 && dt > 0) r->s->materials[r->m_sea].ripple_time += dt;
+    if (r->m_sea >= 0 && dt > 0) r->s->materials[r->m_sea].bump.time += dt;
 
     /* Chase cam. Its up follows the ship's up while the ship is on a
      * surface (so it rolls round the loop with you) and eases back to

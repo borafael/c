@@ -17,7 +17,14 @@
  * approximation of the sphere-portal map (true map would distort the
  * sphere into a non-sphere). Looks right at the surface crossing and
  * for fully-inside/outside; through-portal views are not physically
- * consistent. */
+ * consistent.
+ *
+ * B toggles a shimmer on both portals: a bump (ripples) on their
+ * material bends the rays passing through, so the view on the other
+ * side wobbles like through water (on by default).
+ *
+ * --shot out.ppm renders one frame headless (CPU) and exits;
+ * --no-shimmer for the plain portals. */
 
 #include "renderer.h"
 #include "viewport.h"
@@ -31,6 +38,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 
 #define INIT_WINDOW_W 960
@@ -45,6 +53,20 @@
 #define TRAV_PERIOD    8.0f
 
 static int traveler_idx = -1;
+static int portal_mat[2] = {-1, -1};
+
+#define SHIMMER_STRENGTH 0.15f   /* slope of the bump's tilt */
+#define SHIMMER_SCALE    0.8f    /* longest ripple, world units */
+
+/* Portal shimmer: ripples bumped onto both portal materials. */
+static void set_shimmer(scene *sc, int on, float t) {
+    for (int i = 0; i < 2; i++) {
+        if (portal_mat[i] < 0) continue;
+        sc->materials[portal_mat[i]].bump = (scene_bump){
+            on ? SCENE_BUMP_RIPPLES : SCENE_BUMP_NONE,
+            SHIMMER_STRENGTH, SHIMMER_SCALE, t };
+    }
+}
 
 static void build_scene(scene **scene_out, scene_camera **camera_out) {
     scene *sc = scene_create();
@@ -77,6 +99,8 @@ static void build_scene(scene **scene_out, scene_camera **camera_out) {
         .albedo = {255, 100, 100}, .portal_index = pE});
     int mF = scene_add_material(sc, (scene_material){
         .albedo = {100, 100, 255}, .portal_index = pF});
+    portal_mat[0] = mE;
+    portal_mat[1] = mF;
 
     scene_add_sphere(sc, (scene_sphere){     /* sphere index 2 = E */
         .center = {4.0f, 0.5f, 4.0f}, .radius = 1.0f, .material = mE});
@@ -122,8 +146,45 @@ static void blit(GLuint tex, GLuint fbo, const uint32_t *pixels,
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 }
 
+static int write_ppm(const char *path, const uint32_t *px, int w, int h) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int i = 0; i < w * h; i++) {
+        unsigned char c[3] = { px[i] >> 16 & 255, px[i] >> 8 & 255, px[i] & 255 };
+        fwrite(c, 1, 3, f);
+    }
+    fclose(f);
+    return 1;
+}
+
 int main(int argc, char *argv[]) {
-    (void)argc; (void)argv;
+    const char *shot = NULL;
+    int shimmer = 1;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
+        else if (!strcmp(argv[i], "--no-shimmer")) shimmer = 0;
+        else { fprintf(stderr, "usage: %s [--shot out.ppm] [--no-shimmer]\n", argv[0]); return 1; }
+    }
+    if (shot) {
+        scene *sc; scene_camera *cam;
+        build_scene(&sc, &cam);
+        set_shimmer(sc, shimmer, 1.0f);
+        scene_camera_place(cam, (vector){3.2f, 1.1f, 7.2f},
+                           vector_normalize((vector){0.2f, -0.15f, -1.0f}));
+        int w = 640, h = 400;
+        uint32_t *px = malloc((size_t)w * h * sizeof *px);
+        rt_renderer *r = rt_renderer_create(RT_BACKEND_CPU);
+        rt_viewport svp = {w, h, (float)FOV};
+        rt_renderer_render(r, sc, cam, &svp, px, NULL);
+        int ok = write_ppm(shot, px, w, h);
+        rt_renderer_destroy(r);
+        free(px);
+        scene_camera_destroy(cam);
+        scene_destroy(sc);
+        if (!ok) { fprintf(stderr, "can't write %s\n", shot); return 1; }
+        return 0;
+    }
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1;
     }
@@ -174,6 +235,7 @@ int main(int argc, char *argv[]) {
             if (e.type == SDL_KEYDOWN) {
                 if (e.key.keysym.sym == SDLK_ESCAPE) running = 0;
                 if (e.key.keysym.sym == SDLK_SPACE)  auto_orbit = !auto_orbit;
+                if (e.key.keysym.sym == SDLK_b)      shimmer = !shimmer;
             }
         }
         const Uint8 *k = SDL_GetKeyboardState(NULL);
@@ -215,6 +277,7 @@ int main(int argc, char *argv[]) {
                 TRAV_Z_CENTER + TRAV_Z_AMP * sinf(phase);
         }
 
+        set_shimmer(sc, shimmer, t);
         rt_renderer_render(rnd, sc, cam, &vp, px, NULL);
         blit(tex, fbo, px, rw, rh, ww, wh);
         SDL_GL_SwapWindow(win);
@@ -222,8 +285,9 @@ int main(int argc, char *argv[]) {
         fps_n++;
         if (now - fps_t >= 1000) {
             snprintf(title, sizeof(title),
-                     "portal_sphere - %d FPS (%dx%d) %s",
-                     fps_n, rw, rh, auto_orbit ? "[orbit]" : "[manual]");
+                     "portal_sphere - %d FPS (%dx%d) %s%s",
+                     fps_n, rw, rh, auto_orbit ? "[orbit]" : "[manual]",
+                     shimmer ? " [shimmer: B]" : "");
             SDL_SetWindowTitle(win, title);
             fps_n = 0;
             fps_t = now;

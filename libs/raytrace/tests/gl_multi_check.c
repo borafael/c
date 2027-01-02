@@ -300,13 +300,14 @@ int main(void) {
         if (floor_mat >= 0) {
             scene_material fm = s->materials[floor_mat];
             fm.reflectivity = 0.45f;
-            fm.ripple_scale = 1.5f;
-            fm.ripple_time = 0.8f;
+            fm.bump.kind = SCENE_BUMP_RIPPLES;
+            fm.bump.scale = 1.5f;
+            fm.bump.time = 0.8f;
             s->planes[0].material = scene_add_material(s, fm);   /* strength 0 */
             render(gl, s, cam, &gl_plain);
             render(cpu, s, cam, &cpu_full);
             double plain_close = close_share(&cpu_full, &gl_plain);
-            fm.ripple_strength = 0.15f;
+            fm.bump.strength = 0.15f;
             s->planes[0].material = scene_add_material(s, fm);
             render(cpu, s, cam, &cpu_r);
             render(gl, s, cam, &gl_r);

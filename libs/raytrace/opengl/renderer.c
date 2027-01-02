@@ -127,10 +127,10 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "                                                          tri_count,\n"
 "                                                          second_child_offset, _) */\n"
 "struct Material {\n"
-"    vec4  albedo;      /* tile A / base color; .w = ripple_time */\n"
-"    vec4  albedo2;     /* tile B (checker) */\n"
+"    vec4  albedo;      /* tile A / base color; .w = bump time */\n"
+"    vec4  albedo2;     /* tile B (checker); .w = bump kind */\n"
 "    ivec4 kind;        /* .x = scene_tex_kind, .y = tex_index, .z = unlit, .w = no_shadow */\n"
-"    vec4  scale;       /* .x = tex_scale, .y = reflectivity, .z = ripple_strength, .w = ripple_scale */\n"
+"    vec4  scale;       /* .x = tex_scale, .y = reflectivity, .z = bump strength, .w = bump scale */\n"
 "    mat4  world_to_obj; /* identity = world-space texturing */\n"
 "};\n"
 "struct Texture { ivec4 size; };  /* .x = real_w, .y = real_h */\n"
@@ -887,7 +887,7 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "    bool  hit;\n"
 "    bool  unlit;\n"
 "    bool  no_shadow;   /* material.no_shadow: doesn't block shadow rays */\n"
-"    int   material;    /* materials[] index, -1 = none (ripples need it) */\n"
+"    int   material;    /* materials[] index, -1 = none (bumps need it) */\n"
 "    vec3  point;\n"
 "    vec3  normal;\n"
 "    vec3  albedo;\n"
@@ -1428,8 +1428,8 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "    return false;\n"
 "}\n"
 "\n"
-"/* Ripples (material scale.z = strength, scale.w = scale, albedo.w =\n"
-" * time): four directional sine waves tilt the shading normal. Rows:\n"
+"/* Bump (material albedo2.w = kind, scale.z = strength, scale.w =\n"
+" * scale, albedo.w = time). RIPPLES: four directional sine waves tilt the shading normal. Rows:\n"
 " * direction xyz, wavelength fraction, slope weight. KEEP IN SYNC with\n"
 " * RIPPLE_WAVES in cpu/render_chunk.c. */\n"
 "const float RIPPLE_WAVES[20] = float[20](\n"
@@ -1452,6 +1452,20 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "    g *= materials[midx].scale.z;\n"
 "    vec3 along = g - n * dot(g, n);\n"
 "    return normalize(n - along);\n"
+"}\n"
+"\n"
+"/* SCENE_BUMP_* kinds; keep in sync with scene.h. */\n"
+"const int BUMP_RIPPLES = 1;\n"
+"\n"
+"bool has_bump(int midx) {\n"
+"    return midx >= 0 && midx < u_material_count &&\n"
+"           int(materials[midx].albedo2.w + 0.5) != 0 && materials[midx].scale.z > 0.0;\n"
+"}\n"
+"\n"
+"vec3 bump_normal(int midx, vec3 p, vec3 n) {\n"
+"    int kind = int(materials[midx].albedo2.w + 0.5);\n"
+"    if (kind == BUMP_RIPPLES) return ripple_normal(midx, p, n);\n"
+"    return n;\n"
 "}\n"
 "\n"
 "bool shadow_blocked(vec3 p, vec3 n, vec3 dir) {\n"
@@ -1678,12 +1692,11 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "            break;\n"
 "        }\n"
 "\n"
-"        /* Ripples tilt the normal used for light and reflection; the\n"
+"        /* A bump tilts the normal used for light and reflection; the\n"
 "         * true one still lifts the next ray off the surface. */\n"
 "        vec3 geo_normal = h.normal;\n"
-"        bool rippled = h.material >= 0 && h.material < u_material_count &&\n"
-"                       materials[h.material].scale.z > 0.0;\n"
-"        if (rippled) h.normal = ripple_normal(h.material, h.point, geo_normal);\n"
+"        bool bumped = has_bump(h.material);\n"
+"        if (bumped) h.normal = bump_normal(h.material, h.point, geo_normal);\n"
 "\n"
 "        float shade;\n"
 "        if (h.unlit) {\n"
@@ -1707,7 +1720,7 @@ static const char *RAYTRACE_SHADER_SOURCE =
 "\n"
 "        throughput *= h.reflectivity;\n"
 "        rd = reflect(rd_hit, h.normal);\n"
-"        if (rippled) {\n"
+"        if (bumped) {\n"
 "            /* Keep a grazing bounce on the side it came from. */\n"
 "            vec3 outn = dot(geo_normal, rd_hit) < 0.0 ? geo_normal : -geo_normal;\n"
 "            float dd = dot(rd, outn);\n"
@@ -2333,19 +2346,19 @@ static void upload_materials(opengl_backend_data *d, const scene *s) {
             buf[i].albedo[0]  = (float)m->albedo.r  / 255.0f;
             buf[i].albedo[1]  = (float)m->albedo.g  / 255.0f;
             buf[i].albedo[2]  = (float)m->albedo.b  / 255.0f;
-            buf[i].albedo[3]  = m->ripple_time;
+            buf[i].albedo[3]  = m->bump.time;
             buf[i].albedo2[0] = (float)m->tex.color2.r / 255.0f;
             buf[i].albedo2[1] = (float)m->tex.color2.g / 255.0f;
             buf[i].albedo2[2] = (float)m->tex.color2.b / 255.0f;
-            buf[i].albedo2[3] = 0.0f;
+            buf[i].albedo2[3] = (float)m->bump.kind;
             buf[i].kind[0] = (int32_t)m->tex.kind;
             buf[i].kind[1] = (int32_t)m->tex.index;
             buf[i].kind[2] = m->unlit ? 1 : 0;
             buf[i].kind[3] = m->no_shadow ? 1 : 0;
             buf[i].scale[0] = m->tex.scale;
             buf[i].scale[1] = m->reflectivity;
-            buf[i].scale[2] = m->ripple_strength;
-            buf[i].scale[3] = m->ripple_scale;
+            buf[i].scale[2] = m->bump.strength;
+            buf[i].scale[3] = m->bump.scale;
             memcpy(buf[i].world_to_obj, m->world_to_obj.m, sizeof(m->world_to_obj.m));
         }
     }

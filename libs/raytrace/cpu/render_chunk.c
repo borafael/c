@@ -1477,9 +1477,9 @@ static inline float surface_shade(const scene *scene, const hit_info *h,
     return shade > 1.0f ? 1.0f : shade;
 }
 
-/* Ripples (scene_material.ripple_*): four directional sine waves. Each
+/* SCENE_BUMP_RIPPLES: four directional sine waves. Each
  * row: unit direction (x, y, z), wavelength as a fraction of
- * ripple_scale, weight of its slope. Phase speed follows deep water
+ * bump.scale, weight of its slope. Phase speed follows deep water
  * (omega = sqrt(g k)). KEEP IN SYNC with RIPPLE_WAVES in the OpenGL
  * shader (opengl/renderer.c). */
 static const float RIPPLE_WAVES[4][5] = {
@@ -1491,20 +1491,34 @@ static const float RIPPLE_WAVES[4][5] = {
 
 /* n tilted by the waves' slope at p: the slope's component along the
  * surface is subtracted from the normal. */
-static inline vector ripple_normal(const scene_material *m, vector p, vector n) {
-    float scale = m->ripple_scale > 1e-3f ? m->ripple_scale : 1.0f;
+static inline vector ripple_normal(const scene_bump *b, vector p, vector n) {
+    float scale = b->scale > 1e-3f ? b->scale : 1.0f;
     vector g = {0.0f, 0.0f, 0.0f};
     for (int i = 0; i < 4; i++) {
         const float *w = RIPPLE_WAVES[i];
         vector d = { w[0], w[1], w[2] };
         float k = 2.0f * (float)M_PI / (w[3] * scale);
         float omega = sqrtf(9.81f * k);
-        float phase = k * vector_dot(d, p) - omega * m->ripple_time;
+        float phase = k * vector_dot(d, p) - omega * b->time;
         g = vector_add(g, vector_scale(d, w[4] * cosf(phase)));
     }
-    g = vector_scale(g, m->ripple_strength);
+    g = vector_scale(g, b->strength);
     vector along = vector_sub(g, vector_scale(n, vector_dot(g, n)));
     return vector_normalize(vector_sub(n, along));
+}
+
+/* Is the material bumped at all? */
+static inline int has_bump(const scene_material *m) {
+    return m && m->bump.kind != SCENE_BUMP_NONE && m->bump.strength > 0.0f;
+}
+
+/* The shading normal at p for a bumped material: n tilted by the slope
+ * of its height pattern. One switch so new kinds plug in here. */
+static inline vector bump_normal(const scene_material *m, vector p, vector n) {
+    switch (m->bump.kind) {
+    case SCENE_BUMP_RIPPLES: return ripple_normal(&m->bump, p, n);
+    default:                 return n;
+    }
 }
 
 /* The material of the primitive behind an object id, or NULL (sprites,
@@ -1526,6 +1540,20 @@ static const scene_material *hit_material(const scene *sc, uint32_t object_id) {
     default: break;
     }
     return m >= 0 && m < sc->material_count ? &sc->materials[m] : NULL;
+}
+
+/* A bumped portal bends the rays that pass through it, so the view on
+ * the other side wobbles like through rippled glass: the direction is
+ * pushed against the bump's tilt (n' - n), and kept crossing the
+ * surface the way it was (a grazing ray can't be bent back out). */
+static vector bump_bend_through(const scene_material *m, vector p,
+                                vector n, vector dir) {
+    vector tilt = vector_sub(bump_normal(m, p, n), n);
+    vector out = vector_normalize(vector_sub(dir, tilt));
+    vector in = vector_dot(n, dir) < 0.0f ? vector_scale(n, -1.0f) : n;
+    float d = vector_dot(out, in);
+    if (d < 0.02f) out = vector_normalize(vector_add(out, vector_scale(in, 0.02f - d)));
+    return out;
 }
 
 /* March a photon along its geodesic; defined below. Forward-declared so the
@@ -1697,9 +1725,12 @@ static void trace_primary(vector ro, vector rd,
             if (portal_ok) {
                 /* depth_acc was already advanced by geodesic_march for the
                  * (possibly curved) leg up to this portal hit. */
-                vector new_ro, new_rd;
+                vector new_ro, new_rd, in_dir = rd_hit;
+                const scene_material *pm = hit_material(scene, h.object_id);
+                if (has_bump(pm))
+                    in_dir = bump_bend_through(pm, h.point, h.entry_normal, rd_hit);
                 portal_transform(exit_pos, exit_nrm,
-                                 h.entry_normal, rd_hit,
+                                 h.entry_normal, in_dir,
                                  &new_ro, &new_rd);
                 ro = new_ro;
                 rd = new_rd;
@@ -1758,12 +1789,12 @@ static void trace_primary(vector ro, vector rd,
             break;
         }
 
-        /* Ripples tilt the normal used for light and reflection; the
+        /* A bump tilts the normal used for light and reflection; the
          * true one still lifts the next ray off the surface. */
         vector geo_normal = h.normal;
         const scene_material *hm = hit_material(scene, h.object_id);
-        int rippled = hm && hm->ripple_strength > 0.0f;
-        if (rippled) h.normal = ripple_normal(hm, h.point, geo_normal);
+        int bumped = has_bump(hm);
+        if (bumped) h.normal = bump_normal(hm, h.point, geo_normal);
 
         float shade = surface_shade(scene, &h, sbvh, mesh_world_inv, camera_origin);
 
@@ -1780,7 +1811,7 @@ static void trace_primary(vector ro, vector rd,
 
         float ndotrd = vector_dot(h.normal, rd_hit);
         rd = vector_normalize(vector_sub(rd_hit, vector_scale(h.normal, 2.0f * ndotrd)));
-        if (rippled) {
+        if (bumped) {
             /* A tilted normal can bounce a grazing ray into the surface:
              * keep it on the side it came from. */
             vector out = vector_dot(geo_normal, rd_hit) < 0.0f

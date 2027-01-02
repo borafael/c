@@ -279,8 +279,9 @@ int rt_multi_get_stats(const rt_renderer *r, rt_multi_stats *out);
 /* Service name, protocol version and default port (TCP and UDP) of
  * rtworker, the daemon that renders bands for other machines. */
 #define RT_REMOTE_SERVICE "rtrender"
-#define RT_REMOTE_VERSION 3   /* 2: light casts_shadows, material no_shadow;
-                                 3: material ripple_* */
+#define RT_REMOTE_VERSION 4   /* 2: light casts_shadows, material no_shadow;
+                                 3: material ripple_*;
+                                 4: ripple_* -> material bump */
 #define RT_REMOTE_PORT    7420
 
 /**

@@ -1,8 +1,9 @@
-/* Ripples (scene_material.ripple_*, CPU backend): a reflective sea plane
- * reflecting a checkered wall. Off (strength 0) is exactly the flat
- * picture whatever the other ripple fields say; on, the reflections
- * move and change over time, while the surface itself stays flat (the
- * G-buffer still sees the plane's normal and the same objects). */
+/* Bump (scene_material.bump, CPU backend), kind RIPPLES: a reflective
+ * sea plane reflecting a checkered wall. Off (strength 0 or kind NONE)
+ * is exactly the flat picture whatever the other fields say; on, the
+ * reflections move and change over time, while the surface itself stays
+ * flat (the G-buffer still sees the plane's normal and the same
+ * objects). A bumped portal bends the view through it instead. */
 
 #include <check.h>
 #include <math.h>
@@ -40,9 +41,10 @@ static scene *build(float strength, float scale, float time) {
     /* Under the G-buffer's mirror threshold (0.5), so the G-buffer
      * records the sea itself rather than what it reflects. */
     sea.reflectivity = 0.45f;
-    sea.ripple_strength = strength;
-    sea.ripple_scale = scale;
-    sea.ripple_time = time;
+    sea.bump.kind = SCENE_BUMP_RIPPLES;
+    sea.bump.strength = strength;
+    sea.bump.scale = scale;
+    sea.bump.time = time;
     int ms = scene_add_material(s, sea);
     scene_material wall = scene_material_default();
     wall.albedo = (scene_color){240, 240, 240};
@@ -99,6 +101,18 @@ START_TEST(test_off_is_identical) {
     ck_assert(memcmp(A.normal, B.normal, sizeof A.normal) == 0);
     scene_destroy(flat);
     scene_destroy(off);
+}
+END_TEST
+
+START_TEST(test_kind_none_is_off) {
+    scene *flat = build(0, 1, 0);
+    scene *none = build(0.2f, 3.0f, 1.0f);
+    none->materials[0].bump.kind = SCENE_BUMP_NONE;
+    render(flat, &A);
+    render(none, &B);
+    ck_assert(memcmp(A.px, B.px, sizeof A.px) == 0);
+    scene_destroy(flat);
+    scene_destroy(none);
 }
 END_TEST
 
@@ -166,14 +180,74 @@ START_TEST(test_no_bounce_into_the_sea) {
 }
 END_TEST
 
+/* A disc portal filling the middle of the view, its exit looking at a
+ * checkered wall far away. Bumped, the wall seen through it wobbles;
+ * pixels around the portal are untouched. */
+static scene *portal_scene(float strength) {
+    scene *s = scene_create();
+    scene_set_ambient(s, 0.5f);
+    scene_set_background(s, (scene_color){150, 190, 230}, -1);
+    scene_add_light(s, (scene_light){.direction = vector_normalize((vector){0.3f, 1, -0.5f}),
+                                     .intensity = 0.5f});
+    int portal = scene_add_portal(s, (scene_portal){
+        .kind = SCENE_PORTAL_FIXED,
+        .target_position = {0, 3, 200}, .target_normal = {0, 0, 1}});
+    scene_material pm = scene_material_default();
+    pm.portal_index = portal;
+    pm.bump = (scene_bump){SCENE_BUMP_RIPPLES, strength, 1.5f, 0.3f};
+    int mp = scene_add_material(s, pm);
+    scene_material wall = scene_material_default();
+    wall.albedo = (scene_color){240, 240, 240};
+    wall.tex = (scene_tex){SCENE_TEX_CHECKER, {30, 30, 30}, 1.0f, 0};
+    int mw = scene_add_material(s, wall);
+    scene_add_disc(s, (scene_disc){.center = {0, 3, 10}, .normal = {0, 0, -1},
+                                   .radius = 3.0f, .material = mp});
+    scene_add_box(s, scene_box_aabb((vector){-60, -30, 230}, (vector){60, 40, 232}, mw));
+    return s;
+}
+
+static void render_level(const scene *s, frame *f) {
+    setenv("RT_CPU_THREADS", "2", 1);
+    rt_renderer *r = rt_renderer_create(RT_BACKEND_CPU);
+    ck_assert_ptr_nonnull(r);
+    scene_camera *cam = scene_camera_create((vector){0, 3, 0}, (vector){0, 0, 1});
+    rt_viewport vp = {W, H, (float)M_PI / 3.0f};
+    rt_gbuffer g = {f->id, f->depth, f->normal};
+    rt_renderer_render(r, s, cam, &vp, f->px, &g);
+    scene_camera_destroy(cam);
+    rt_renderer_destroy(r);
+}
+
+START_TEST(test_bumped_portal_bends_the_view) {
+    scene *plain = portal_scene(0);
+    scene *bumped = portal_scene(0.15f);
+    render_level(plain, &A);
+    render_level(bumped, &B);
+    uint32_t wall_id = (uint32_t)RT_OBJ_KIND_BOX << 24;
+    int seen = 0, changed = 0, outside_changed = 0;
+    for (int i = 0; i < W * H; i++) {
+        int d = px_diff(A.px[i], B.px[i]) > 12;
+        if (A.id[i] == wall_id) { seen++; changed += d; }
+        else outside_changed += d;
+    }
+    ck_assert_int_gt(seen, W * H / 8);       /* the wall shows through */
+    ck_assert_int_gt(changed, seen / 5);     /* and wobbles */
+    ck_assert_int_eq(outside_changed, 0);    /* the sky around is untouched */
+    scene_destroy(plain);
+    scene_destroy(bumped);
+}
+END_TEST
+
 int main(void) {
-    Suite *su = suite_create("ripples");
+    Suite *su = suite_create("bump");
     TCase *tc = tcase_create("core");
     tcase_add_test(tc, test_off_is_identical);
+    tcase_add_test(tc, test_kind_none_is_off);
     tcase_add_test(tc, test_on_moves_reflections);
     tcase_add_test(tc, test_animates);
     tcase_add_test(tc, test_surface_stays_flat);
     tcase_add_test(tc, test_no_bounce_into_the_sea);
+    tcase_add_test(tc, test_bumped_portal_bends_the_view);
     suite_add_tcase(su, tc);
     SRunner *sr = srunner_create(su);
     srunner_run_all(sr, CK_NORMAL);

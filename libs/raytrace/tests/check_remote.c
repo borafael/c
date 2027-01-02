@@ -421,9 +421,10 @@ START_TEST(test_wire_carries_shadow_flags)
     scene_material m = scene_material_default();
     int plain = scene_add_material(s, m);
     m.no_shadow = 1;
-    m.ripple_strength = 0.12f;
-    m.ripple_scale = 3.5f;
-    m.ripple_time = 7.25f;
+    m.bump.kind = SCENE_BUMP_RIPPLES;
+    m.bump.strength = 0.12f;
+    m.bump.scale = 3.5f;
+    m.bump.time = 7.25f;
     int ghost = scene_add_material(s, m);
     scene_add_sphere(s, (scene_sphere){.center = {0, 1, 0}, .radius = 1, .material = ghost});
     scene_add_plane(s, (scene_plane){.normal = {0, 1, 0}, .point = {0, 0, 0}, .material = plain});
@@ -452,10 +453,12 @@ START_TEST(test_wire_carries_shadow_flags)
     ck_assert_int_eq(out.scene->lights[1].casts_shadows, 0);
     ck_assert_int_eq(out.scene->materials[plain].no_shadow, 0);
     ck_assert_int_eq(out.scene->materials[ghost].no_shadow, 1);
-    ck_assert_float_eq(out.scene->materials[plain].ripple_strength, 0.0f);
-    ck_assert_float_eq(out.scene->materials[ghost].ripple_strength, 0.12f);
-    ck_assert_float_eq(out.scene->materials[ghost].ripple_scale, 3.5f);
-    ck_assert_float_eq(out.scene->materials[ghost].ripple_time, 7.25f);
+    ck_assert_int_eq(out.scene->materials[plain].bump.kind, SCENE_BUMP_NONE);
+    ck_assert_float_eq(out.scene->materials[plain].bump.strength, 0.0f);
+    ck_assert_int_eq(out.scene->materials[ghost].bump.kind, SCENE_BUMP_RIPPLES);
+    ck_assert_float_eq(out.scene->materials[ghost].bump.strength, 0.12f);
+    ck_assert_float_eq(out.scene->materials[ghost].bump.scale, 3.5f);
+    ck_assert_float_eq(out.scene->materials[ghost].bump.time, 7.25f);
 
     rt_wire_decoder_destroy(d);
     net_wbuf_free(&blobs);

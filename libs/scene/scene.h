@@ -65,6 +65,23 @@ typedef enum {
 } scene_tex_kind;
 
 /* ============================== Material ================================= */
+/* Bump: fake surface relief. The surface stays where it is (rays hit the
+ * flat primitive) but lighting and reflections use a normal tilted by
+ * the slope of a height pattern, so it looks bumpy without costing any
+ * geometry. kind NONE (or strength 0) = off. */
+typedef enum {
+    SCENE_BUMP_NONE    = 0,
+    SCENE_BUMP_RIPPLES = 1,   /* four moving water waves, world space;
+                               * scale = longest wavelength */
+} scene_bump_kind;
+
+typedef struct {
+    scene_bump_kind kind;
+    float           strength;  /* typical slope of the tilt (~0.05-0.2) */
+    float           scale;     /* feature size, world units */
+    float           time;      /* seconds: advance it to animate (ripples) */
+} scene_bump;
+
 /* What colour the surface is where a ray hits it: a procedural pattern
  * (blending albedo and color2) or an image. kind NONE = flat albedo. */
 typedef struct {
@@ -91,12 +108,7 @@ typedef struct {
                                    * space (backward-compatible default). Set
                                    * per-frame to make textures follow the
                                    * primitive (e.g. a rolling marble). */
-    /* Ripples: the surface stays where it is (rays hit the flat
-     * primitive) but shading and reflection use a normal tilted by a
-     * few moving waves, so reflections shimmer like water. 0 = off. */
-    float          ripple_strength;  /* typical slope of the tilt (~0.05-0.2) */
-    float          ripple_scale;     /* longest wavelength, world units */
-    float          ripple_time;      /* seconds: advance it to animate */
+    scene_bump     bump;          /* fake relief: tilts the shading normal */
 } scene_material;
 
 scene_material scene_material_default(void);
