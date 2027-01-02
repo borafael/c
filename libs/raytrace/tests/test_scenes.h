@@ -18,9 +18,9 @@ static inline void add_basics(scene *s) {
     scene_set_ambient(s, 0.3f);
     scene_add_light(s, (scene_light){.direction = {0.4f, 0.8f, 0.3f}, .intensity = 0.8f});
     scene_material floor = scene_material_default();
-    floor.tex_kind = SCENE_TEX_CHECKER;
-    floor.tex_scale = 0.5f;
-    floor.albedo2 = (scene_color){40, 40, 40};
+    floor.tex.kind = SCENE_TEX_CHECKER;
+    floor.tex.scale = 0.5f;
+    floor.tex.color2 = (scene_color){40, 40, 40};
     scene_add_plane(s, (scene_plane){.normal = {0, 1, 0}, .point = {0, 0, 0},
                                      .material = scene_add_material(s, floor)});
 }

@@ -44,14 +44,14 @@ static double now_seconds(void) {
 static void build_scene_simple(scene **scene_out, scene_camera **cam_out) {
     scene *s = scene_create();
     int m_red = scene_add_material(s, (scene_material){
-        .albedo = {220, 60, 60}, .tex_kind = SCENE_TEX_NONE,
+        .albedo = {220, 60, 60}, .tex.kind = SCENE_TEX_NONE,
     });
     int m_blue = scene_add_material(s, (scene_material){
-        .albedo = {60, 100, 220}, .tex_kind = SCENE_TEX_NONE,
+        .albedo = {60, 100, 220}, .tex.kind = SCENE_TEX_NONE,
     });
     int m_floor = scene_add_material(s, (scene_material){
-        .albedo  = {180, 180, 180}, .albedo2 = {120, 120, 120},
-        .tex_kind = SCENE_TEX_CHECKER, .tex_scale = 1.0f,
+        .albedo  = {180, 180, 180}, .tex.color2 = {120, 120, 120},
+        .tex.kind = SCENE_TEX_CHECKER, .tex.scale = 1.0f,
     });
 
     scene_add_sphere(s, (scene_sphere){
@@ -77,12 +77,12 @@ static void build_scene_simple(scene **scene_out, scene_camera **cam_out) {
 static void build_scene_mirror(scene **scene_out, scene_camera **cam_out) {
     scene *s = scene_create();
     int m_inner = scene_add_material(s, (scene_material){
-        .albedo = {40, 90, 180}, .albedo2 = {230, 220, 180},
-        .tex_kind = SCENE_TEX_NOISE, .tex_scale = 0.35f,
+        .albedo = {40, 90, 180}, .tex.color2 = {230, 220, 180},
+        .tex.kind = SCENE_TEX_NOISE, .tex.scale = 0.35f,
         .reflectivity = 0.2f,
     });
     int m_outer = scene_add_material(s, (scene_material){
-        .albedo = {10, 10, 14}, .tex_kind = SCENE_TEX_NONE,
+        .albedo = {10, 10, 14}, .tex.kind = SCENE_TEX_NONE,
         .reflectivity = 1.0f,
     });
     scene_add_sphere(s, (scene_sphere){
@@ -110,8 +110,8 @@ static void build_scene_blackhole(scene **scene_out, scene_camera **cam_out) {
     /* Starfield: a large enclosing unlit sphere with a SPOTS texture so
      * the lensing has something to distort. The camera sits inside it. */
     int m_stars = scene_add_material(s, (scene_material){
-        .albedo  = {2, 2, 8}, .albedo2 = {255, 255, 245},
-        .tex_kind = SCENE_TEX_SPOTS, .tex_scale = 2.0f, .unlit = 1,
+        .albedo  = {2, 2, 8}, .tex.color2 = {255, 255, 245},
+        .tex.kind = SCENE_TEX_SPOTS, .tex.scale = 2.0f, .unlit = 1,
     });
     scene_add_sphere(s, (scene_sphere){
         .center = {0, 0, 0}, .radius = 100.0f, .material = m_stars,
@@ -121,7 +121,7 @@ static void build_scene_blackhole(scene **scene_out, scene_camera **cam_out) {
      * Schwarzschild radii across, so the geodesics bend its far side up
      * over the hole. */
     int m_disk = scene_add_material(s, (scene_material){
-        .albedo = {255, 150, 40}, .tex_kind = SCENE_TEX_NONE, .unlit = 1,
+        .albedo = {255, 150, 40}, .tex.kind = SCENE_TEX_NONE, .unlit = 1,
     });
     scene_add_torus(s, (scene_torus){
         .center = {0, 0, 0}, .axis = {0, 1, 0},
@@ -147,8 +147,8 @@ static void build_scene_blackhole_mirror(scene **scene_out, scene_camera **cam_o
     /* Enclosing starfield: gives both the direct view AND the mirror a
      * textured background for the lensing to distort. Camera sits inside. */
     int m_stars = scene_add_material(s, (scene_material){
-        .albedo  = {2, 2, 8}, .albedo2 = {255, 255, 245},
-        .tex_kind = SCENE_TEX_SPOTS, .tex_scale = 2.0f, .unlit = 1,
+        .albedo  = {2, 2, 8}, .tex.color2 = {255, 255, 245},
+        .tex.kind = SCENE_TEX_SPOTS, .tex.scale = 2.0f, .unlit = 1,
     });
     scene_add_sphere(s, (scene_sphere){
         .center = {0, 0, 0}, .radius = 100.0f, .material = m_stars,
@@ -156,7 +156,7 @@ static void build_scene_blackhole_mirror(scene **scene_out, scene_camera **cam_o
 
     /* Emissive accretion disk in the xz-plane, same as --scene blackhole. */
     int m_disk = scene_add_material(s, (scene_material){
-        .albedo = {255, 150, 40}, .tex_kind = SCENE_TEX_NONE, .unlit = 1,
+        .albedo = {255, 150, 40}, .tex.kind = SCENE_TEX_NONE, .unlit = 1,
     });
     scene_add_torus(s, (scene_torus){
         .center = {0, 0, 0}, .axis = {0, 1, 0},

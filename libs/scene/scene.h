@@ -65,12 +65,18 @@ typedef enum {
 } scene_tex_kind;
 
 /* ============================== Material ================================= */
+/* What colour the surface is where a ray hits it: a procedural pattern
+ * (blending albedo and color2) or an image. kind NONE = flat albedo. */
+typedef struct {
+    scene_tex_kind kind;
+    scene_color    color2;   /* second colour: checker tile B, gradient end, ... */
+    float          scale;    /* checker: object units per tile; image: UV repeat */
+    int            index;    /* SCENE_TEX_IMAGE: index into scene->textures */
+} scene_tex;
+
 typedef struct {
     scene_color    albedo;        /* base color; checker: tile A */
-    scene_color    albedo2;       /* checker: tile B */
-    scene_tex_kind tex_kind;
-    float          tex_scale;     /* checker: object units per tile; image: UV repeat */
-    int            tex_index;     /* SCENE_TEX_IMAGE: index into scene->textures */
+    scene_tex      tex;           /* colour pattern over the albedo */
     float          reflectivity;  /* 0 = matte, 1 = perfect mirror */
     int            unlit;         /* 1 = skip shading, use raw albedo */
     int            no_shadow;     /* 1 = never blocks a shadow-casting light

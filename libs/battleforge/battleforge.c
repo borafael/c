@@ -1178,7 +1178,7 @@ void bf_render(bf_engine *e, uint32_t *pixel_buf) {
         if (e->map.heights) {
             int terrain_mat = -1;
             const scene_material *tm = &e->map.terrain_material;
-            if (tm->tex_kind != SCENE_TEX_NONE || tm->reflectivity > 0.0f)
+            if (tm->tex.kind != SCENE_TEX_NONE || tm->reflectivity > 0.0f)
                 terrain_mat = scene_add_material(e->scene, *tm);
             scene_heightfield hf = {
                 .heights = e->map.heights,
@@ -1287,11 +1287,11 @@ void bf_render(bf_engine *e, uint32_t *pixel_buf) {
                 .width  = BF_TAPESTRY_W,
                 .height = BF_TAPESTRY_H });
             scene_material ring_m = d->ophan.ring_material;
-            ring_m.tex_kind  = SCENE_TEX_IMAGE;
-            ring_m.tex_index = ring_eye_tex;
+            ring_m.tex.kind  = SCENE_TEX_IMAGE;
+            ring_m.tex.index = ring_eye_tex;
             scene_material core_m = d->ophan.core_material;
-            core_m.tex_kind  = SCENE_TEX_IMAGE;
-            core_m.tex_index = core_eye_tex;
+            core_m.tex.kind  = SCENE_TEX_IMAGE;
+            core_m.tex.index = core_eye_tex;
             int ring_mat = scene_add_material(e->scene, ring_m);
             int core_mat = scene_add_material(e->scene, core_m);
             vector center = bf_ophan_center(d, pos, up);

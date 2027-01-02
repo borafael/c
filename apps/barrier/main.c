@@ -21,7 +21,7 @@
 
 /* Placeholder terrain + sky materials — set in main() next to
  * unit_material so all iteration surfaces sit together. Zero-init
- * defaults (tex_kind=NONE, reflectivity=0, sky_radius=0) keep the
+ * defaults (tex.kind=NONE, reflectivity=0, sky_radius=0) keep the
  * legacy flat-terrain / black-sky behavior. */
 static scene_material g_terrain_material;
 static scene_material g_sky_material;
@@ -258,20 +258,20 @@ int main(int argc, char *argv[]) {
      * biblically-accurate angel. Three perpendicular wheels whose axes
      * precess at different rates around a single staring eye.
      *
-     * Battleforge overrides tex_kind to SCENE_TEX_IMAGE pointing at the
+     * Battleforge overrides tex.kind to SCENE_TEX_IMAGE pointing at the
      * tapestry texture for rings (4x2 grid of small eyes per tile) and
-     * the single-eye texture for the core. tex_scale here controls the
+     * the single-eye texture for the core. tex.scale here controls the
      * UV tiling: smaller = more eye repeats. On the rings, 1.0 yields
      * exactly one tapestry-tile around the rim (4 eyes around the major
      * axis, 2 around the tube). On the core sphere, 1.0 wraps a single
      * eye across the whole orb. unlit on the ring keeps eyes glowing on
      * the shadowed side; the core stays lit so it reads as a sphere. */
     scene_material ophan_ring_material = scene_material_default();
-    ophan_ring_material.tex_scale = 0.5f;
+    ophan_ring_material.tex.scale = 0.5f;
     ophan_ring_material.unlit     = 1;
 
     scene_material ophan_core_material = scene_material_default();
-    ophan_core_material.tex_scale = 1.0f;
+    ophan_core_material.tex.scale = 1.0f;
 
     /* Sephirot-Trine — three iridescent globes orbiting an empty centroid.
      * Each sphere is unlit so it radiates regardless of the sun direction,
@@ -281,39 +281,39 @@ int main(int argc, char *argv[]) {
      * the clouds. */
     scene_material trine_mat_gold = scene_material_default();
     trine_mat_gold.albedo   = (scene_color){235, 200,  90};
-    trine_mat_gold.albedo2  = (scene_color){255, 240, 180};
-    trine_mat_gold.tex_kind = SCENE_TEX_CLOUDS;
-    trine_mat_gold.tex_scale = 1.4f;
+    trine_mat_gold.tex.color2  = (scene_color){255, 240, 180};
+    trine_mat_gold.tex.kind = SCENE_TEX_CLOUDS;
+    trine_mat_gold.tex.scale = 1.4f;
     trine_mat_gold.unlit    = 1;
 
     scene_material trine_mat_cyan = scene_material_default();
     trine_mat_cyan.albedo   = (scene_color){ 90, 200, 230};
-    trine_mat_cyan.albedo2  = (scene_color){200, 240, 255};
-    trine_mat_cyan.tex_kind = SCENE_TEX_CLOUDS;
-    trine_mat_cyan.tex_scale = 1.4f;
+    trine_mat_cyan.tex.color2  = (scene_color){200, 240, 255};
+    trine_mat_cyan.tex.kind = SCENE_TEX_CLOUDS;
+    trine_mat_cyan.tex.scale = 1.4f;
     trine_mat_cyan.unlit    = 1;
 
     scene_material trine_mat_rose = scene_material_default();
     trine_mat_rose.albedo   = (scene_color){230, 110, 170};
-    trine_mat_rose.albedo2  = (scene_color){255, 200, 230};
-    trine_mat_rose.tex_kind = SCENE_TEX_CLOUDS;
-    trine_mat_rose.tex_scale = 1.4f;
+    trine_mat_rose.tex.color2  = (scene_color){255, 200, 230};
+    trine_mat_rose.tex.kind = SCENE_TEX_CLOUDS;
+    trine_mat_rose.tex.scale = 1.4f;
     trine_mat_rose.unlit    = 1;
 
     g_terrain_material = scene_material_default();
     g_terrain_material.albedo       = (scene_color){235, 225, 200};
-    g_terrain_material.albedo2      = (scene_color){ 70, 100,  60};
-    g_terrain_material.tex_kind     = SCENE_TEX_SPOTS;
-    g_terrain_material.tex_scale    = 4.5f;
+    g_terrain_material.tex.color2      = (scene_color){ 70, 100,  60};
+    g_terrain_material.tex.kind     = SCENE_TEX_SPOTS;
+    g_terrain_material.tex.scale    = 4.5f;
     g_terrain_material.reflectivity = 0.0f;
 
     /* Sky sphere — a giant sphere surrounding the camera with a vertical
      * gradient. Set sky_radius = 0 to disable (black background). */
     g_sky_material = scene_material_default();
     g_sky_material.albedo       = (scene_color){235, 200, 170};
-    g_sky_material.albedo2      = (scene_color){ 90, 130, 210};
-    g_sky_material.tex_kind     = SCENE_TEX_GRADIENT;
-    g_sky_material.tex_scale    = 500.0f;
+    g_sky_material.tex.color2      = (scene_color){ 90, 130, 210};
+    g_sky_material.tex.kind     = SCENE_TEX_GRADIENT;
+    g_sky_material.tex.scale    = 500.0f;
     g_sky_material.reflectivity = 0.0f;
     g_sky_material.unlit        = 1;
     g_sky_radius = 1000.0f;

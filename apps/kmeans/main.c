@@ -369,9 +369,9 @@ static void build_scene(scene *s, const kmeans *km, int show_links, float t) {
 
     scene_material floor = scene_material_default();
     floor.albedo       = (scene_color){28, 30, 44};
-    floor.albedo2      = (scene_color){14, 15, 24};
-    floor.tex_kind     = SCENE_TEX_CHECKER;
-    floor.tex_scale    = 1.0f;
+    floor.tex.color2      = (scene_color){14, 15, 24};
+    floor.tex.kind     = SCENE_TEX_CHECKER;
+    floor.tex.scale    = 1.0f;
     floor.reflectivity = 0.35f;
     int m_floor = scene_add_material(s, floor);
     scene_add_plane(s, (scene_plane){.normal = {0, 1, 0},

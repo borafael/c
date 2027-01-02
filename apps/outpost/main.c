@@ -396,10 +396,10 @@ static mats M;
 
 static int mat(scene *s, scene_material m) {
     scene_material d = scene_material_default();
-    if (m.tex_kind != SCENE_TEX_NONE) {
-        d.tex_kind  = m.tex_kind;
-        d.tex_scale = m.tex_scale;
-        d.albedo2   = m.albedo2;
+    if (m.tex.kind != SCENE_TEX_NONE) {
+        d.tex.kind  = m.tex.kind;
+        d.tex.scale = m.tex.scale;
+        d.tex.color2   = m.tex.color2;
     }
     d.albedo       = m.albedo;
     d.reflectivity = m.reflectivity;
@@ -410,41 +410,41 @@ static int mat(scene *s, scene_material m) {
 #define RGB(r, g, b) ((scene_color){ (r), (g), (b) })
 
 static void build_materials(scene *s) {
-    M.deep    = mat(s, (scene_material){ .albedo = RGB(22, 52, 92), .albedo2 = RGB(30, 70, 115),
-                     .tex_kind = SCENE_TEX_NOISE, .tex_scale = 2.5f, .reflectivity = 0.30f });
-    M.shallow = mat(s, (scene_material){ .albedo = RGB(55, 135, 145), .albedo2 = RGB(80, 160, 160),
-                     .tex_kind = SCENE_TEX_NOISE, .tex_scale = 1.5f, .reflectivity = 0.18f });
-    M.soil    = mat(s, (scene_material){ .albedo = RGB(120, 96, 62), .albedo2 = RGB(96, 112, 58),
-                     .tex_kind = SCENE_TEX_NOISE, .tex_scale = 2.2f });
-    M.sand    = mat(s, (scene_material){ .albedo = RGB(196, 176, 128), .albedo2 = RGB(176, 156, 112),
-                     .tex_kind = SCENE_TEX_NOISE, .tex_scale = 0.8f });
-    M.road    = mat(s, (scene_material){ .albedo = RGB(78, 78, 76), .albedo2 = RGB(64, 64, 63),
-                     .tex_kind = SCENE_TEX_NOISE, .tex_scale = 0.5f });
-    M.bridge_wood = mat(s, (scene_material){ .albedo = RGB(120, 84, 52), .albedo2 = RGB(92, 62, 38),
-                     .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 0.35f });
+    M.deep    = mat(s, (scene_material){ .albedo = RGB(22, 52, 92), .tex.color2 = RGB(30, 70, 115),
+                     .tex.kind = SCENE_TEX_NOISE, .tex.scale = 2.5f, .reflectivity = 0.30f });
+    M.shallow = mat(s, (scene_material){ .albedo = RGB(55, 135, 145), .tex.color2 = RGB(80, 160, 160),
+                     .tex.kind = SCENE_TEX_NOISE, .tex.scale = 1.5f, .reflectivity = 0.18f });
+    M.soil    = mat(s, (scene_material){ .albedo = RGB(120, 96, 62), .tex.color2 = RGB(96, 112, 58),
+                     .tex.kind = SCENE_TEX_NOISE, .tex.scale = 2.2f });
+    M.sand    = mat(s, (scene_material){ .albedo = RGB(196, 176, 128), .tex.color2 = RGB(176, 156, 112),
+                     .tex.kind = SCENE_TEX_NOISE, .tex.scale = 0.8f });
+    M.road    = mat(s, (scene_material){ .albedo = RGB(78, 78, 76), .tex.color2 = RGB(64, 64, 63),
+                     .tex.kind = SCENE_TEX_NOISE, .tex.scale = 0.5f });
+    M.bridge_wood = mat(s, (scene_material){ .albedo = RGB(120, 84, 52), .tex.color2 = RGB(92, 62, 38),
+                     .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 0.35f });
     M.bridge_rail = mat(s, (scene_material){ .albedo = RGB(70, 50, 32) });
-    M.wall     = mat(s, (scene_material){ .albedo = RGB(150, 147, 138), .albedo2 = RGB(122, 120, 114),
-                      .tex_kind = SCENE_TEX_NOISE, .tex_scale = 0.4f });
+    M.wall     = mat(s, (scene_material){ .albedo = RGB(150, 147, 138), .tex.color2 = RGB(122, 120, 114),
+                      .tex.kind = SCENE_TEX_NOISE, .tex.scale = 0.4f });
     M.wall_cap = mat(s, (scene_material){ .albedo = RGB(105, 104, 100) });
     M.concrete = mat(s, (scene_material){ .albedo = RGB(130, 130, 126) });
     M.dark     = mat(s, (scene_material){ .albedo = RGB(40, 40, 44) });
     M.metal    = mat(s, (scene_material){ .albedo = RGB(150, 155, 160), .reflectivity = 0.25f });
-    M.hangar   = mat(s, (scene_material){ .albedo = RGB(150, 156, 150), .albedo2 = RGB(118, 124, 120),
-                      .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 0.45f, .reflectivity = 0.12f });
-    M.door     = mat(s, (scene_material){ .albedo = RGB(60, 62, 58), .albedo2 = RGB(190, 160, 40),
-                      .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 0.6f });
+    M.hangar   = mat(s, (scene_material){ .albedo = RGB(150, 156, 150), .tex.color2 = RGB(118, 124, 120),
+                      .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 0.45f, .reflectivity = 0.12f });
+    M.door     = mat(s, (scene_material){ .albedo = RGB(60, 62, 58), .tex.color2 = RGB(190, 160, 40),
+                      .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 0.6f });
     M.bld[0]   = mat(s, (scene_material){ .albedo = RGB(172, 152, 116) });
     M.bld[1]   = mat(s, (scene_material){ .albedo = RGB(142, 142, 136) });
     M.bld[2]   = mat(s, (scene_material){ .albedo = RGB(192, 186, 170) });
     M.roof     = mat(s, (scene_material){ .albedo = RGB(84, 78, 72) });
     M.glass    = mat(s, (scene_material){ .albedo = RGB(40, 70, 90), .reflectivity = 0.55f });
-    M.tent     = mat(s, (scene_material){ .albedo = RGB(118, 126, 74), .albedo2 = RGB(98, 108, 62),
-                      .tex_kind = SCENE_TEX_NOISE, .tex_scale = 0.7f });
-    M.crate    = mat(s, (scene_material){ .albedo = RGB(140, 104, 60), .albedo2 = RGB(110, 80, 46),
-                      .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 0.3f });
+    M.tent     = mat(s, (scene_material){ .albedo = RGB(118, 126, 74), .tex.color2 = RGB(98, 108, 62),
+                      .tex.kind = SCENE_TEX_NOISE, .tex.scale = 0.7f });
+    M.crate    = mat(s, (scene_material){ .albedo = RGB(140, 104, 60), .tex.color2 = RGB(110, 80, 46),
+                      .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 0.3f });
     M.tank     = mat(s, (scene_material){ .albedo = RGB(210, 210, 200), .reflectivity = 0.20f });
-    M.canopy   = mat(s, (scene_material){ .albedo = RGB(48, 108, 44), .albedo2 = RGB(34, 82, 34),
-                      .tex_kind = SCENE_TEX_NOISE, .tex_scale = 0.4f });
+    M.canopy   = mat(s, (scene_material){ .albedo = RGB(48, 108, 44), .tex.color2 = RGB(34, 82, 34),
+                      .tex.kind = SCENE_TEX_NOISE, .tex.scale = 0.4f });
     M.trunk    = mat(s, (scene_material){ .albedo = RGB(90, 64, 40) });
     M.flag     = mat(s, (scene_material){ .albedo = RGB(200, 40, 36) });
     M.gold     = mat(s, (scene_material){ .albedo = RGB(220, 180, 60), .reflectivity = 0.3f });

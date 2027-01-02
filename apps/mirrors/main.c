@@ -68,9 +68,9 @@ static void build_scene(scene **scene_out, scene_camera **camera_out) {
     });
     int m_floor = scene_add_material(scene, (scene_material){
         .albedo       = {20, 20, 28},
-        .albedo2      = {60, 60, 80},
-        .tex_kind     = SCENE_TEX_CHECKER,
-        .tex_scale    = 1.0f,
+        .tex.color2      = {60, 60, 80},
+        .tex.kind     = SCENE_TEX_CHECKER,
+        .tex.scale    = 1.0f,
         .reflectivity = 0.55f,
     });
     int m_ceiling = scene_add_material(scene, (scene_material){

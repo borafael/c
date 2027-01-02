@@ -233,9 +233,9 @@ static int load_scene_from_ini(const char *ini_path,
         scene_material m = scene_material_default();
         scene_color col;
         if (parse_color(ini_get(ini, sect, "albedo"),  &col)) m.albedo  = col;
-        if (parse_color(ini_get(ini, sect, "albedo2"), &col)) m.albedo2 = col;
-        m.tex_kind     = parse_tex_kind(ini_get(ini, sect, "tex_kind"));
-        m.tex_scale    = ini_get_float(ini, sect, "tex_scale",    1.0f);
+        if (parse_color(ini_get(ini, sect, "albedo2"), &col)) m.tex.color2 = col;
+        m.tex.kind     = parse_tex_kind(ini_get(ini, sect, "tex_kind"));
+        m.tex.scale    = ini_get_float(ini, sect, "tex_scale",    1.0f);
         m.reflectivity = ini_get_float(ini, sect, "reflectivity", 0.0f);
         m.unlit        = ini_get_bool (ini, sect, "unlit",        0);
 

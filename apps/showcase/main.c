@@ -134,9 +134,9 @@ static void build_scene(scene **scn, scene_camera **cam) {
         .albedo = {255, 220, 80}, .unlit = 1 });
     int m_floor  = scene_add_material(*scn, (scene_material){
         .albedo  = {180, 180, 200},
-        .albedo2 = {120, 120, 150},
-        .tex_kind = SCENE_TEX_CHECKER,
-        .tex_scale = 1.0f,
+        .tex.color2 = {120, 120, 150},
+        .tex.kind = SCENE_TEX_CHECKER,
+        .tex.scale = 1.0f,
     });
     int m_paint  = scene_add_material(*scn, (scene_material){
         .albedo = {200, 200, 215},

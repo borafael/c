@@ -160,9 +160,9 @@ static scene *textured_scene(void) {
         tex_pixels[i] = 0xFF000000u | (uint32_t)((i * 2654435761u) & 0x00FFFFFFu);
     int ti = scene_add_texture(s, (scene_texture){tex_pixels, 64, 64});
     scene_material m = scene_material_default();
-    m.tex_kind = SCENE_TEX_IMAGE;
-    m.tex_index = ti;
-    m.tex_scale = 1;
+    m.tex.kind = SCENE_TEX_IMAGE;
+    m.tex.index = ti;
+    m.tex.scale = 1;
     enum { N = 10 };
     scene_vertex *v = calloc((N + 1) * (N + 1), sizeof *v);
     uint32_t *idx = calloc(N * N * 6, sizeof *idx);

@@ -42,9 +42,9 @@ scene_material kit_tex(scene_color a, scene_color b,
                        scene_tex_kind kind, float scale) {
     scene_material m = scene_material_default();
     m.albedo    = a;
-    m.albedo2   = b;
-    m.tex_kind  = kind;
-    m.tex_scale = scale;
+    m.tex.color2   = b;
+    m.tex.kind  = kind;
+    m.tex.scale = scale;
     return m;
 }
 
@@ -220,8 +220,8 @@ int kit_eye(scene *s, vector c, float r, vector target,
     scene_material m = scene_material_default();
     m.unlit = unlit;
     if (tex >= 0) {
-        m.tex_kind  = SCENE_TEX_IMAGE;
-        m.tex_index = tex;
+        m.tex.kind  = SCENE_TEX_IMAGE;
+        m.tex.index = tex;
     } else {
         m.albedo = (scene_color){ (st->iris >> 16) & 0xFF,
                                   (st->iris >> 8) & 0xFF, st->iris & 0xFF };

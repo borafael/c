@@ -446,9 +446,9 @@ void rt_wire_encode_frame(rt_wire_encoder *e, const scene *s,
     net_put_u32(w, (uint32_t)s->material_count);
     for (int i = 0; i < s->material_count; i++) {
         const scene_material *p = &s->materials[i];
-        put_color(w, p->albedo); put_color(w, p->albedo2);
-        net_put_i32(w, (int32_t)p->tex_kind); net_put_f32(w, p->tex_scale);
-        net_put_i32(w, p->tex_index); net_put_f32(w, p->reflectivity);
+        put_color(w, p->albedo); put_color(w, p->tex.color2);
+        net_put_i32(w, (int32_t)p->tex.kind); net_put_f32(w, p->tex.scale);
+        net_put_i32(w, p->tex.index); net_put_f32(w, p->reflectivity);
         net_put_i32(w, p->unlit); net_put_i32(w, p->portal_index);
         net_put_i32(w, p->no_shadow);
         for (int k = 0; k < 16; k++) net_put_f32(w, p->world_to_obj.m[k]);
@@ -836,9 +836,9 @@ int rt_wire_decode_frame(rt_wire_decoder *d, const uint8_t *payload, size_t len,
     s->material_count = n;
     for (int i = 0; i < n; i++) {
         scene_material *p = &s->materials[i];
-        p->albedo = get_color(r); p->albedo2 = get_color(r);
-        p->tex_kind = (scene_tex_kind)net_get_i32(r); p->tex_scale = net_get_f32(r);
-        p->tex_index = net_get_i32(r); p->reflectivity = net_get_f32(r);
+        p->albedo = get_color(r); p->tex.color2 = get_color(r);
+        p->tex.kind = (scene_tex_kind)net_get_i32(r); p->tex.scale = net_get_f32(r);
+        p->tex.index = net_get_i32(r); p->reflectivity = net_get_f32(r);
         p->unlit = net_get_i32(r); p->portal_index = net_get_i32(r);
         p->no_shadow = net_get_i32(r);
         for (int k = 0; k < 16; k++) p->world_to_obj.m[k] = net_get_f32(r);

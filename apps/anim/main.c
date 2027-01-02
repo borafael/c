@@ -311,9 +311,9 @@ static void build_scene(scene **scene_out) {
     /* Ground */
     int mat_ground = scene_add_material(s, (scene_material){
         .albedo    = {60, 95, 60},
-        .albedo2   = {35, 60, 35},
-        .tex_kind  = SCENE_TEX_CHECKER,
-        .tex_scale = 1.0f,
+        .tex.color2   = {35, 60, 35},
+        .tex.kind  = SCENE_TEX_CHECKER,
+        .tex.scale = 1.0f,
     });
     scene_add_plane(s, (scene_plane){
         .normal = {0, 1, 0}, .point = {0, 0, 0}, .material = mat_ground
@@ -500,9 +500,9 @@ int main(int argc, char **argv) {
     if (fbx_path && has_aabb) {
         int mat_ground = scene_add_material(s, (scene_material){
             .albedo    = {60, 95, 60},
-            .albedo2   = {35, 60, 35},
-            .tex_kind  = SCENE_TEX_CHECKER,
-            .tex_scale = 1.0f,
+            .tex.color2   = {35, 60, 35},
+            .tex.kind  = SCENE_TEX_CHECKER,
+            .tex.scale = 1.0f,
         });
         scene_add_plane(s, (scene_plane){
             .normal = {0, 1, 0}, .point = {0, mn.y, 0}, .material = mat_ground

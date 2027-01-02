@@ -451,8 +451,8 @@ static void build_scene(scene **scn_out, scene_camera **cam_out) {
     scene *s = scene_create();
 
     int m_track = scene_add_material(s, (scene_material){
-        .albedo = {30, 35, 45}, .albedo2 = {18, 20, 28},
-        .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 4.0f,
+        .albedo = {30, 35, 45}, .tex.color2 = {18, 20, 28},
+        .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 4.0f,
         .reflectivity = 0.55f,
     });
     int m_water = scene_add_material(s, (scene_material){
@@ -468,8 +468,8 @@ static void build_scene(scene **scn_out, scene_camera **cam_out) {
         .albedo = {180, 180, 195}, .reflectivity = 0.45f,
     });
     int m_sky = scene_add_material(s, (scene_material){
-        .albedo = {35, 30, 75}, .albedo2 = {200, 110, 70},
-        .tex_kind = SCENE_TEX_CLOUDS, .tex_scale = 30.0f,
+        .albedo = {35, 30, 75}, .tex.color2 = {200, 110, 70},
+        .tex.kind = SCENE_TEX_CLOUDS, .tex.scale = 30.0f,
         .unlit = 1,
     });
     int m_sun = scene_add_material(s, (scene_material){
@@ -489,33 +489,33 @@ static void build_scene(scene **scn_out, scene_camera **cam_out) {
      * material — reflectivity drops to 0 and a procedural texture
      * fills in for the mirror sheen. */
     register_swap(s, m_track, (scene_material){
-        .albedo = {30, 35, 45}, .albedo2 = {18, 20, 28},
-        .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 4.0f,
+        .albedo = {30, 35, 45}, .tex.color2 = {18, 20, 28},
+        .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 4.0f,
         .reflectivity = 0.0f,
     });
     register_swap(s, m_water, (scene_material){
-        .albedo = {30, 60, 95}, .albedo2 = {10, 20, 35},
-        .tex_kind = SCENE_TEX_NOISE, .tex_scale = 5.0f,
+        .albedo = {30, 60, 95}, .tex.color2 = {10, 20, 35},
+        .tex.kind = SCENE_TEX_NOISE, .tex.scale = 5.0f,
         .reflectivity = 0.0f,
     });
     register_swap(s, m_ship, (scene_material){
-        .albedo = {210, 35, 45}, .albedo2 = {130, 25, 30},
-        .tex_kind = SCENE_TEX_SPOTS, .tex_scale = 0.3f,
+        .albedo = {210, 35, 45}, .tex.color2 = {130, 25, 30},
+        .tex.kind = SCENE_TEX_SPOTS, .tex.scale = 0.3f,
         .reflectivity = 0.0f,
     });
     register_swap(s, m_canopy, (scene_material){
-        .albedo = {25, 30, 60}, .albedo2 = {110, 150, 220},
-        .tex_kind = SCENE_TEX_CELLS, .tex_scale = 0.3f,
+        .albedo = {25, 30, 60}, .tex.color2 = {110, 150, 220},
+        .tex.kind = SCENE_TEX_CELLS, .tex.scale = 0.3f,
         .reflectivity = 0.0f,
     });
     register_swap(s, m_wing, (scene_material){
-        .albedo = {180, 180, 195}, .albedo2 = {130, 130, 150},
-        .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 0.6f,
+        .albedo = {180, 180, 195}, .tex.color2 = {130, 130, 150},
+        .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 0.6f,
         .reflectivity = 0.0f,
     });
     register_swap(s, m_tunnel, (scene_material){
-        .albedo = {55, 65, 95}, .albedo2 = {30, 40, 65},
-        .tex_kind = SCENE_TEX_BRICKS, .tex_scale = 2.0f,
+        .albedo = {55, 65, 95}, .tex.color2 = {30, 40, 65},
+        .tex.kind = SCENE_TEX_BRICKS, .tex.scale = 2.0f,
         .reflectivity = 0.0f, .unlit = 1,
     });
 
@@ -612,8 +612,8 @@ static void build_scene(scene **scn_out, scene_camera **cam_out) {
         .albedo = {35, 40, 55}, .reflectivity = 0.50f,
     });
     register_swap(s, m_engine, (scene_material){
-        .albedo = {35, 40, 55}, .albedo2 = {18, 22, 32},
-        .tex_kind = SCENE_TEX_STRIPES, .tex_scale = 0.25f,
+        .albedo = {35, 40, 55}, .tex.color2 = {18, 22, 32},
+        .tex.kind = SCENE_TEX_STRIPES, .tex.scale = 0.25f,
         .reflectivity = 0.0f,
     });
 

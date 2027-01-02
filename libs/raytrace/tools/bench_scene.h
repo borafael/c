@@ -26,9 +26,9 @@ static inline scene *bench_scene_create(void) {
     }
     int ti = scene_add_texture(s, (scene_texture){tex, 128, 128});
     scene_material tm = scene_material_default();
-    tm.tex_kind = SCENE_TEX_IMAGE;
-    tm.tex_index = ti;
-    tm.tex_scale = 2;
+    tm.tex.kind = SCENE_TEX_IMAGE;
+    tm.tex.index = ti;
+    tm.tex.scale = 2;
     int tmat = scene_add_material(s, tm);
     for (int i = 0; i < 30; i++) {
         scene_material m = scene_material_default();

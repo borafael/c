@@ -12,9 +12,9 @@ static int mat(scene *s, scene_color a, scene_color b, scene_tex_kind tex, float
                float refl, int unlit, int no_shadow) {
     scene_material m = scene_material_default();
     m.albedo = a;
-    m.albedo2 = b;
-    m.tex_kind = tex;
-    m.tex_scale = scale;
+    m.tex.color2 = b;
+    m.tex.kind = tex;
+    m.tex.scale = scale;
     m.reflectivity = refl;
     m.unlit = unlit;
     m.no_shadow = no_shadow;
@@ -51,9 +51,9 @@ static uint32_t *bake_sky(scene *s, vector sun_dir) {
     if (!px) return NULL;
     scene_material sky = scene_material_default();
     sky.albedo = SC(70, 110, 175);
-    sky.albedo2 = SC(225, 170, 120);
-    sky.tex_kind = SCENE_TEX_CLOUDS;
-    sky.tex_scale = 40.0f;
+    sky.tex.color2 = SC(225, 170, 120);
+    sky.tex.kind = SCENE_TEX_CLOUDS;
+    sky.tex.scale = 40.0f;
     const scene_color sun = SC(255, 236, 190);
     for (int y = 0; y < SKY_H; y++) {
         float phi = ((float)y + 0.5f) / SKY_H * (float)M_PI;

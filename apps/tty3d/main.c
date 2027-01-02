@@ -53,13 +53,13 @@ static void build_scene(scene **scene_out, scene_camera **camera_out) {
     scene *sc = scene_create();
 
     int m_inner = scene_add_material(sc, (scene_material){
-        .albedo = INNER_ALBEDO_A, .albedo2 = INNER_ALBEDO_B,
-        .tex_kind = INNER_TEX_KIND, .tex_scale = INNER_TEX_SCALE,
+        .albedo = INNER_ALBEDO_A, .tex.color2 = INNER_ALBEDO_B,
+        .tex.kind = INNER_TEX_KIND, .tex.scale = INNER_TEX_SCALE,
         .reflectivity = INNER_REFLECTIVITY,
     });
     int m_outer = scene_add_material(sc, (scene_material){
-        .albedo = OUTER_ALBEDO_A, .albedo2 = OUTER_ALBEDO_B,
-        .tex_kind = OUTER_TEX_KIND, .tex_scale = OUTER_TEX_SCALE,
+        .albedo = OUTER_ALBEDO_A, .tex.color2 = OUTER_ALBEDO_B,
+        .tex.kind = OUTER_TEX_KIND, .tex.scale = OUTER_TEX_SCALE,
         .reflectivity = OUTER_REFLECTIVITY,
     });
     scene_add_sphere(sc, (scene_sphere){{0,0,0}, INNER_RADIUS, m_inner});

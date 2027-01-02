@@ -116,9 +116,9 @@ static void build_scene(scene **scn, scene_camera **cam) {
 
     int m_floor = scene_add_material(*scn, (scene_material){
         .albedo  = { 40,  40,  50},
-        .albedo2 = { 70,  70,  90},
-        .tex_kind = SCENE_TEX_CHECKER,
-        .tex_scale = 1.0f,
+        .tex.color2 = { 70,  70,  90},
+        .tex.kind = SCENE_TEX_CHECKER,
+        .tex.scale = 1.0f,
     });
     int m_mirror = scene_add_material(*scn, (scene_material){
         .reflectivity = 0.7f,

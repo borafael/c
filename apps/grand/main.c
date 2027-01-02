@@ -225,62 +225,62 @@ static void build_scene(scene **scn_out, scene_camera **cam_out) {
 
     int m_ground = scene_add_material(s, (scene_material){
         .albedo    = {110, 165, 90},
-        .albedo2   = {60, 100, 50},
-        .tex_kind  = SCENE_TEX_NOISE,
-        .tex_scale = 2.0f,
+        .tex.color2   = {60, 100, 50},
+        .tex.kind  = SCENE_TEX_NOISE,
+        .tex.scale = 2.0f,
     });
     int m_water = scene_add_material(s, (scene_material){
         .albedo       = {30, 80, 130},
-        .albedo2      = {20, 60, 110},
-        .tex_kind     = SCENE_TEX_NOISE,
-        .tex_scale    = 4.0f,
+        .tex.color2      = {20, 60, 110},
+        .tex.kind     = SCENE_TEX_NOISE,
+        .tex.scale    = 4.0f,
         .reflectivity = 0.35f,
     });
     int m_mtn_rock = scene_add_material(s, (scene_material){
         .albedo    = {140, 130, 120},
-        .albedo2   = {100, 90, 80},
-        .tex_kind  = SCENE_TEX_CRACKS,
-        .tex_scale = 3.0f,
+        .tex.color2   = {100, 90, 80},
+        .tex.kind  = SCENE_TEX_CRACKS,
+        .tex.scale = 3.0f,
     });
     int m_trunk = scene_add_material(s, (scene_material){
         .albedo    = {110, 70, 40},
-        .albedo2   = {70, 45, 25},
-        .tex_kind  = SCENE_TEX_WOOD,
-        .tex_scale = 0.4f,
+        .tex.color2   = {70, 45, 25},
+        .tex.kind  = SCENE_TEX_WOOD,
+        .tex.scale = 0.4f,
     });
     int m_canopy = scene_add_material(s, (scene_material){
         .albedo    = {50, 130, 45},
-        .albedo2   = {25, 80, 20},
-        .tex_kind  = SCENE_TEX_NOISE,
-        .tex_scale = 0.3f,
+        .tex.color2   = {25, 80, 20},
+        .tex.kind  = SCENE_TEX_NOISE,
+        .tex.scale = 0.3f,
     });
     int m_sun = scene_add_material(s, (scene_material){
         .albedo    = {255, 240, 200},
-        .albedo2   = {255, 200, 120},
-        .tex_kind  = SCENE_TEX_GRADIENT,
-        .tex_scale = 1.0f,
+        .tex.color2   = {255, 200, 120},
+        .tex.kind  = SCENE_TEX_GRADIENT,
+        .tex.scale = 1.0f,
         .unlit     = 1,
     });
     int m_cabin_wall = scene_add_material(s, (scene_material){
         .albedo    = {150, 110, 70},
-        .albedo2   = {110, 80, 50},
-        .tex_kind  = SCENE_TEX_WOOD,
-        .tex_scale = 0.3f,
+        .tex.color2   = {110, 80, 50},
+        .tex.kind  = SCENE_TEX_WOOD,
+        .tex.scale = 0.3f,
     });
     int m_cabin_roof = scene_add_material(s, (scene_material){
         .albedo  = {130, 55, 40},
-        .albedo2 = {90, 35, 25},
-        .tex_kind = SCENE_TEX_STRIPES,
-        .tex_scale = 0.2f,
+        .tex.color2 = {90, 35, 25},
+        .tex.kind = SCENE_TEX_STRIPES,
+        .tex.scale = 0.2f,
     });
     int m_cabin_trim = scene_add_material(s, (scene_material){
         .albedo = {60, 60, 65},
     });
     int m_rock = scene_add_material(s, (scene_material){
         .albedo    = {120, 115, 105},
-        .albedo2   = {90, 85, 75},
-        .tex_kind  = SCENE_TEX_SPOTS,
-        .tex_scale = 0.5f,
+        .tex.color2   = {90, 85, 75},
+        .tex.kind  = SCENE_TEX_SPOTS,
+        .tex.scale = 0.5f,
     });
 
 #define HF_ROWS 40

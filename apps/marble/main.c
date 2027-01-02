@@ -173,9 +173,9 @@ typedef struct {
 static int build_scene(scene *s, int *out_marble_mat) {
     int m_ground = scene_add_material(s, (scene_material){
         .albedo    = {255, 255, 255},
-        .albedo2   = {0, 0, 0},
-        .tex_kind  = SCENE_TEX_NONE,
-        .tex_scale = 1.0f,
+        .tex.color2   = {0, 0, 0},
+        .tex.kind  = SCENE_TEX_NONE,
+        .tex.scale = 1.0f,
         .reflectivity = 0.0f,
     });
 
@@ -195,9 +195,9 @@ static int build_scene(scene *s, int *out_marble_mat) {
 
     int m_marble = scene_add_material(s, (scene_material){
         .albedo       = {30, 50, 90},
-        .albedo2      = {220, 210, 180},
-        .tex_kind     = SCENE_TEX_CHECKER,
-        .tex_scale    = 0.25f,
+        .tex.color2      = {220, 210, 180},
+        .tex.kind     = SCENE_TEX_CHECKER,
+        .tex.scale    = 0.25f,
         .reflectivity = 0.2f,
         .world_to_obj = mat4_identity(),
     });

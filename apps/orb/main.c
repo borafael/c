@@ -27,7 +27,7 @@
 
 /* Inner (textured) sphere. Pick any SCENE_TEX_* from material.h: NOISE,
  * MARBLE, WOOD, CELLS, CRACKS, SPOTS, CLOUDS all look interesting on
- * a ball. tex_scale controls feature size (world units per feature). */
+ * a ball. tex.scale controls feature size (world units per feature). */
 #define INNER_RADIUS        1.4f
 #define INNER_TEX_KIND      SCENE_TEX_NONE
 #define INNER_TEX_SCALE     0.35f
@@ -60,17 +60,17 @@ static void build_scene(scene **scene_out, scene_camera **camera_out) {
 
     scene_material inner = scene_material_default();
     inner.albedo       = (scene_color)INNER_ALBEDO_A;
-    inner.albedo2      = (scene_color)INNER_ALBEDO_B;
-    inner.tex_kind     = INNER_TEX_KIND;
-    inner.tex_scale    = INNER_TEX_SCALE;
+    inner.tex.color2      = (scene_color)INNER_ALBEDO_B;
+    inner.tex.kind     = INNER_TEX_KIND;
+    inner.tex.scale    = INNER_TEX_SCALE;
     inner.reflectivity = INNER_REFLECTIVITY;
     int m_inner = scene_add_material(scene, inner);
 
     scene_material outer = scene_material_default();
     outer.albedo       = (scene_color)OUTER_ALBEDO_A;
-    outer.albedo2      = (scene_color)OUTER_ALBEDO_B;
-    outer.tex_kind     = OUTER_TEX_KIND;
-    outer.tex_scale    = OUTER_TEX_SCALE;
+    outer.tex.color2      = (scene_color)OUTER_ALBEDO_B;
+    outer.tex.kind     = OUTER_TEX_KIND;
+    outer.tex.scale    = OUTER_TEX_SCALE;
     outer.reflectivity = OUTER_REFLECTIVITY;
     int m_outer = scene_add_material(scene, outer);
 

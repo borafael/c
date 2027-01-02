@@ -119,7 +119,7 @@ typedef struct {
     vector light_dir;
     float light_intensity;
     scene_material terrain_material;  /* modulates per-cell colors at render time.
-                                      tex_kind=NONE (zero-initialized) keeps
+                                      tex.kind=NONE (zero-initialized) keeps
                                       the legacy raw-color / zero-reflectivity
                                       behavior. */
     scene_material sky_material;      /* material for the optional sky sphere —

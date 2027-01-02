@@ -28,10 +28,10 @@ scene_transform scene_transform_identity(void) {
 scene_material scene_material_default(void) {
     scene_material m;
     m.albedo       = (scene_color){255, 255, 255};
-    m.albedo2      = (scene_color){0, 0, 0};
-    m.tex_kind     = SCENE_TEX_NONE;
-    m.tex_scale    = 1.0f;
-    m.tex_index    = 0;
+    m.tex.kind     = SCENE_TEX_NONE;
+    m.tex.color2   = (scene_color){0, 0, 0};
+    m.tex.scale    = 1.0f;
+    m.tex.index    = 0;
     m.reflectivity = 0.0f;
     m.unlit        = 0;
     m.no_shadow    = 0;

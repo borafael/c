@@ -199,12 +199,12 @@ static inline scene_color material_sample(const scene_material *m,
      * object space so textures follow the primitive's position/rotation.
      * world_to_obj = identity (default) → world-space texturing (backward
      * compatible). Image textures use (u,v) and are unaffected. */
-    if (m->tex_kind != SCENE_TEX_NONE &&
-        m->tex_kind != SCENE_TEX_IMAGE) {
+    if (m->tex.kind != SCENE_TEX_NONE &&
+        m->tex.kind != SCENE_TEX_IMAGE) {
         p = mat4_transform_point(m->world_to_obj, p);
     }
-    if (m->tex_kind == SCENE_TEX_CHECKER) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_CHECKER) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         /* Bias by a tiny epsilon so that tile boundaries (especially hits
          * on an axis-aligned plane where one coordinate is algebraically
          * zero) don't flip parity from float rounding noise. */
@@ -212,11 +212,11 @@ static inline scene_color material_sample(const scene_material *m,
         int ix = (int)floorf(p.x / s + eps);
         int iy = (int)floorf(p.y / s + eps);
         int iz = (int)floorf(p.z / s + eps);
-        return ((ix + iy + iz) & 1) ? m->albedo2 : m->albedo;
+        return ((ix + iy + iz) & 1) ? m->tex.color2 : m->albedo;
     }
-    if (m->tex_kind == SCENE_TEX_IMAGE && m->tex_index >= 0) {
-        const scene_texture *t = &textures[m->tex_index];
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_IMAGE && m->tex.index >= 0) {
+        const scene_texture *t = &textures[m->tex.index];
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         float uu = u / s; uu -= floorf(uu);
         float vv = v / s; vv -= floorf(vv);
         int ix = (int)(uu * (float)t->width);
@@ -230,42 +230,42 @@ static inline scene_color material_sample(const scene_material *m,
         c.b =  pixel        & 0xFF;
         return c;
     }
-    if (m->tex_kind == SCENE_TEX_GRADIENT) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_GRADIENT) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         float t = p.y / s;
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_NOISE) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_NOISE) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         vector np = { p.x / s, p.y / s, p.z / s };
         float t = noise3d(np);
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_WOOD) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_WOOD) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         vector tp = { p.x * 0.5f, p.y * 0.5f, p.z * 0.5f };
         float turb = turbulence(tp, 4) * 0.8f;
         float r = sqrtf(p.x * p.x + p.z * p.z) / s;
         float rings = 0.5f + 0.5f * sinf((r + turb) * 6.2831853f);
         float t = rings * rings; /* sharpen dark/light contrast */
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_MARBLE) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_MARBLE) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         float turb = turbulence(p, 5) * 5.0f;
         float t = 0.5f + 0.5f * sinf(p.x / s + turb);
         t = t * t * t * t; /* narrow, bright veins */
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_CELLS) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_CELLS) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         vector np = { p.x / s, p.y / s, p.z / s };
         float f1, f2;
         voronoi3d(np, &f1, &f2);
-        return color_lerp(m->albedo, m->albedo2, f1);
+        return color_lerp(m->albedo, m->tex.color2, f1);
     }
-    if (m->tex_kind == SCENE_TEX_CRACKS) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_CRACKS) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         vector np = { p.x / s, p.y / s, p.z / s };
         float f1, f2;
         voronoi3d(np, &f1, &f2);
@@ -273,25 +273,25 @@ static inline scene_color material_sample(const scene_material *m,
         float e = edge / 0.12f;
         if (e < 0.0f) e = 0.0f; else if (e > 1.0f) e = 1.0f;
         float t = 1.0f - e * e * (3.0f - 2.0f * e); /* 0 inside, 1 at edge */
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_STRIPES) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_STRIPES) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         int ix = (int)floorf(p.x / s + 1e-4f);
         float t = (ix & 1) ? 1.0f : 0.0f;
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_DOTS) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_DOTS) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         float ux = p.x / s; float uz = p.z / s;
         float lx = ux - floorf(ux) - 0.5f;
         float lz = uz - floorf(uz) - 0.5f;
         float d = sqrtf(lx * lx + lz * lz);
         float t = 1.0f - noise_smoothstep(0.26f, 0.30f, d);
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_BRICKS) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_BRICKS) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         float bz = p.z / s;
         int row = (int)floorf(bz);
         float offset = (row & 1) ? 0.5f : 0.0f;
@@ -302,21 +302,21 @@ static inline scene_color material_sample(const scene_material *m,
         int in_mortar = (lx < mortar) || (lx > 1.0f - mortar)
                      || (lz < mortar) || (lz > 1.0f - mortar);
         float t = in_mortar ? 1.0f : 0.0f;
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_CLOUDS) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_CLOUDS) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         vector np = { p.x / s, p.y / s, p.z / s };
         float t = turbulence(np, 4);
         t = noise_smoothstep(0.40f, 0.70f, t);
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
-    if (m->tex_kind == SCENE_TEX_SPOTS) {
-        float s = m->tex_scale > 0.0f ? m->tex_scale : 1.0f;
+    if (m->tex.kind == SCENE_TEX_SPOTS) {
+        float s = m->tex.scale > 0.0f ? m->tex.scale : 1.0f;
         vector np = { p.x / s, p.y / s, p.z / s };
         float n = noise3d(np);
         float t = noise_smoothstep(0.55f, 0.60f, n);
-        return color_lerp(m->albedo, m->albedo2, t);
+        return color_lerp(m->albedo, m->tex.color2, t);
     }
     return m->albedo;
 }

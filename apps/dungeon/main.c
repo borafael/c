@@ -115,22 +115,22 @@ static vector cam_dir_from_yaw_pitch(float yaw, float pitch) {
 static int build_dungeon(scene *s, int ti_wall_tex, int ti_floor_tex) {
     int use_img = ti_wall_tex >= 0;
     int m_wall = scene_add_material(s, use_img
-        ? (scene_material){ .tex_kind = SCENE_TEX_IMAGE, .tex_index = ti_wall_tex, .tex_scale = 0.5f }
-        : (scene_material){ .albedo = {120,115,100}, .albedo2 = {85,90,75},
-            .tex_kind = SCENE_TEX_BRICKS, .tex_scale = 0.4f });
+        ? (scene_material){ .tex.kind = SCENE_TEX_IMAGE, .tex.index = ti_wall_tex, .tex.scale = 0.5f }
+        : (scene_material){ .albedo = {120,115,100}, .tex.color2 = {85,90,75},
+            .tex.kind = SCENE_TEX_BRICKS, .tex.scale = 0.4f });
     int m_mold_wall = scene_add_material(s, use_img
-        ? (scene_material){ .tex_kind = SCENE_TEX_IMAGE, .tex_index = ti_wall_tex, .tex_scale = 0.3f }
-        : (scene_material){ .albedo = {95,110,85}, .albedo2 = {70,85,60},
-            .tex_kind = SCENE_TEX_BRICKS, .tex_scale = 0.4f });
+        ? (scene_material){ .tex.kind = SCENE_TEX_IMAGE, .tex.index = ti_wall_tex, .tex.scale = 0.3f }
+        : (scene_material){ .albedo = {95,110,85}, .tex.color2 = {70,85,60},
+            .tex.kind = SCENE_TEX_BRICKS, .tex.scale = 0.4f });
     int m_floor = scene_add_material(s, ti_floor_tex >= 0
-        ? (scene_material){ .tex_kind = SCENE_TEX_IMAGE, .tex_index = ti_floor_tex, .tex_scale = 0.5f }
-        : (scene_material){ .albedo = {90,82,70}, .albedo2 = {60,55,45},
-            .tex_kind = SCENE_TEX_CHECKER, .tex_scale = 0.3f });
+        ? (scene_material){ .tex.kind = SCENE_TEX_IMAGE, .tex.index = ti_floor_tex, .tex.scale = 0.5f }
+        : (scene_material){ .albedo = {90,82,70}, .tex.color2 = {60,55,45},
+            .tex.kind = SCENE_TEX_CHECKER, .tex.scale = 0.3f });
     int m_pillar = scene_add_material(s, (scene_material){
         .albedo  = {130, 125, 110},
-        .albedo2 = {95,  90,  80},
-        .tex_kind = SCENE_TEX_MARBLE,
-        .tex_scale = 0.3f });
+        .tex.color2 = {95,  90,  80},
+        .tex.kind = SCENE_TEX_MARBLE,
+        .tex.scale = 0.3f });
     int m_torch = scene_add_material(s, (scene_material){
         .albedo = {255, 160, 60},
         .unlit = 1 });

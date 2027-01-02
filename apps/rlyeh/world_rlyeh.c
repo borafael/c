@@ -267,13 +267,13 @@ static void rlyeh_build(scene **out_s, scene_camera **out_cam,
 
     /* ===== Materials ===== */
     /* Sky: dark teal at horizon, bleeding to bruised purple at zenith via
-     * GRADIENT (albedo at bottom -> albedo2 at top), unlit. The sphere
+     * GRADIENT (albedo at bottom -> tex.color2 at top), unlit. The sphere
      * is huge so the gradient stretches across the whole field of view. */
     int m_sky = scene_add_material(s, (scene_material){
         .albedo   = { SKY_HORIZON_R, SKY_HORIZON_G, SKY_HORIZON_B },
-        .albedo2  = { SKY_ZENITH_R,  SKY_ZENITH_G,  SKY_ZENITH_B  },
-        .tex_kind = SCENE_TEX_GRADIENT,
-        .tex_scale = 1400.0f,        /* span = sky-sphere diameter */
+        .tex.color2  = { SKY_ZENITH_R,  SKY_ZENITH_G,  SKY_ZENITH_B  },
+        .tex.kind = SCENE_TEX_GRADIENT,
+        .tex.scale = 1400.0f,        /* span = sky-sphere diameter */
         .unlit = 1,
     });
     int m_moon = scene_add_material(s, (scene_material){
@@ -290,9 +290,9 @@ static void rlyeh_build(scene **out_s, scene_camera **out_cam,
      * reflections; the menacing cones read better dead-flat than glossy). */
     int m_stalk = scene_add_material(s, (scene_material){
         .albedo   = { 18,  35,  45},
-        .albedo2  = { 70, 140, 150},
-        .tex_kind = SCENE_TEX_MARBLE,
-        .tex_scale = 1.2f,
+        .tex.color2  = { 70, 140, 150},
+        .tex.kind = SCENE_TEX_MARBLE,
+        .tex.scale = 1.2f,
         .reflectivity = 0.0f,
     });
     /* ===== Geometry ===== */
@@ -415,9 +415,9 @@ static void rlyeh_animate(scene *s, int sky_mat, float t_sec, float dt,
         s->materials[sky_mat].albedo.r  = (uint8_t)(SKY_HORIZON_R * pulse);
         s->materials[sky_mat].albedo.g  = (uint8_t)(SKY_HORIZON_G * pulse);
         s->materials[sky_mat].albedo.b  = (uint8_t)(SKY_HORIZON_B * pulse);
-        s->materials[sky_mat].albedo2.r = (uint8_t)(SKY_ZENITH_R  * pulse);
-        s->materials[sky_mat].albedo2.g = (uint8_t)(SKY_ZENITH_G  * pulse);
-        s->materials[sky_mat].albedo2.b = (uint8_t)(SKY_ZENITH_B  * pulse);
+        s->materials[sky_mat].tex.color2.r = (uint8_t)(SKY_ZENITH_R  * pulse);
+        s->materials[sky_mat].tex.color2.g = (uint8_t)(SKY_ZENITH_G  * pulse);
+        s->materials[sky_mat].tex.color2.b = (uint8_t)(SKY_ZENITH_B  * pulse);
     }
 
     /* Cthulhu drift — slow lissajous in xz, gentler bob in y. Three slightly

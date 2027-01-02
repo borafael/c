@@ -95,9 +95,9 @@ static int textured(scene *s, scene_color a, scene_color b, scene_tex_kind k, fl
                     float refl) {
     scene_material m = scene_material_default();
     m.albedo = a;
-    m.albedo2 = b;
-    m.tex_kind = k;
-    m.tex_scale = scale;
+    m.tex.color2 = b;
+    m.tex.kind = k;
+    m.tex.scale = scale;
     m.reflectivity = refl;
     return scene_add_material(s, m);
 }
@@ -125,9 +125,9 @@ static void draw_planet(scene *s, const planet *p) {
         /* Bands around a tilted axis (the texture in the planet's frame). */
         scene_material g = scene_material_default();
         g.albedo = (scene_color){226, 178, 120};
-        g.albedo2 = (scene_color){150, 92, 70};
-        g.tex_kind = SCENE_TEX_STRIPES;
-        g.tex_scale = p->r * 0.16f;
+        g.tex.color2 = (scene_color){150, 92, 70};
+        g.tex.kind = SCENE_TEX_STRIPES;
+        g.tex.scale = p->r * 0.16f;
         g.world_to_obj = mat4_affine_inverse(mat4_trs(p->c, (vector){0.0f, 0.35f, 0.42f},
                                                       (vector){1, 1, 1}));
         m = scene_add_material(s, g);

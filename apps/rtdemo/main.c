@@ -227,56 +227,56 @@ static void build_scene(scene **scene, scene_camera **camera) {
 
     int m_red    = scene_add_material(*scene, (scene_material){
         .albedo    = {200,  40,  40},  /* deep red stone */
-        .albedo2   = {255, 200, 160},  /* pale highlight */
-        .tex_kind  = SCENE_TEX_CELLS,
-        .tex_scale = 0.4f,
+        .tex.color2   = {255, 200, 160},  /* pale highlight */
+        .tex.kind  = SCENE_TEX_CELLS,
+        .tex.scale = 0.4f,
     });
     int m_green  = scene_add_material(*scene, (scene_material){
         .albedo    = { 80, 180,  80},  /* moss surface */
-        .albedo2   = { 10,  25,  10},  /* crack line */
-        .tex_kind  = SCENE_TEX_CRACKS,
-        .tex_scale = 0.3f,
+        .tex.color2   = { 10,  25,  10},  /* crack line */
+        .tex.kind  = SCENE_TEX_CRACKS,
+        .tex.scale = 0.3f,
     });
     int m_blue   = scene_add_material(*scene, (scene_material){
         .albedo    = { 40,  90, 180},  /* sky */
-        .albedo2   = {245, 245, 250},  /* cloud */
-        .tex_kind  = SCENE_TEX_CLOUDS,
-        .tex_scale = 0.6f,
+        .tex.color2   = {245, 245, 250},  /* cloud */
+        .tex.kind  = SCENE_TEX_CLOUDS,
+        .tex.scale = 0.6f,
     });
     int m_yellow = scene_add_material(*scene, (scene_material){
-        .tex_kind  = SCENE_TEX_IMAGE,
-        .tex_index = t_grid,
-        .tex_scale = 1.0f,
+        .tex.kind  = SCENE_TEX_IMAGE,
+        .tex.index = t_grid,
+        .tex.scale = 1.0f,
     });
     int m_grey   = scene_add_material(*scene, (scene_material){
         .albedo    = { 90,  90,  90},
-        .albedo2   = {160, 160, 160},
-        .tex_kind  = SCENE_TEX_CHECKER,
-        .tex_scale = 1.0f,
+        .tex.color2   = {160, 160, 160},
+        .tex.kind  = SCENE_TEX_CHECKER,
+        .tex.scale = 1.0f,
     });
     int m_orange = scene_add_material(*scene, (scene_material){
         .albedo    = {255, 180,  60},  /* bottom */
-        .albedo2   = {160,  20, 120},  /* top */
-        .tex_kind  = SCENE_TEX_GRADIENT,
-        .tex_scale = 1.2f,
+        .tex.color2   = {160,  20, 120},  /* top */
+        .tex.kind  = SCENE_TEX_GRADIENT,
+        .tex.scale = 1.2f,
     });
     int m_purple = scene_add_material(*scene, (scene_material){
         .albedo    = {200, 160, 100},  /* light wood */
-        .albedo2   = { 70,  35,  15},  /* dark grain */
-        .tex_kind  = SCENE_TEX_WOOD,
-        .tex_scale = 0.25f,
+        .tex.color2   = { 70,  35,  15},  /* dark grain */
+        .tex.kind  = SCENE_TEX_WOOD,
+        .tex.scale = 0.25f,
     });
     int m_cyan   = scene_add_material(*scene, (scene_material){
         .albedo    = {230, 230, 235},  /* stone */
-        .albedo2   = { 40,  60,  90},  /* vein */
-        .tex_kind  = SCENE_TEX_MARBLE,
-        .tex_scale = 0.5f,
+        .tex.color2   = { 40,  60,  90},  /* vein */
+        .tex.kind  = SCENE_TEX_MARBLE,
+        .tex.scale = 0.5f,
     });
     int m_coral  = scene_add_material(*scene, (scene_material){
         .albedo    = {255, 120,  60},
-        .albedo2   = {120,  30,  10},
-        .tex_kind  = SCENE_TEX_NOISE,
-        .tex_scale = 0.35f,
+        .tex.color2   = {120,  30,  10},
+        .tex.kind  = SCENE_TEX_NOISE,
+        .tex.scale = 0.35f,
     });
     int m_mirror = scene_add_material(*scene, (scene_material){
         .reflectivity = 1.0f,

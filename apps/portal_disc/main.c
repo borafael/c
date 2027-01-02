@@ -40,8 +40,8 @@ static void build_scene(scene **scene_out, scene_camera **camera_out) {
     scene *sc = scene_create();
 
     int m_floor = scene_add_material(sc, (scene_material){
-        .albedo = {180, 180, 180}, .albedo2 = {60, 60, 60},
-        .tex_kind = SCENE_TEX_CHECKER, .tex_scale = 1.0f,
+        .albedo = {180, 180, 180}, .tex.color2 = {60, 60, 60},
+        .tex.kind = SCENE_TEX_CHECKER, .tex.scale = 1.0f,
         .portal_index = -1,
     });
     scene_add_plane(sc, (scene_plane){

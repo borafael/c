@@ -229,9 +229,9 @@ static void draw_enemies(scene *s, const game *g) {
         float white = e->dying > 0.0f ? 0.4f + 0.6f * (e->dying / DIE_TIME) : e->flash;
         scene_material m = scene_material_default();
         m.albedo = lerp_color(sp->c1, (scene_color){255, 255, 255}, white);
-        m.albedo2 = lerp_color(sp->c2, (scene_color){255, 255, 255}, white);
-        m.tex_kind = SCENE_TEX_SPOTS;
-        m.tex_scale = r * 0.55f;
+        m.tex.color2 = lerp_color(sp->c2, (scene_color){255, 255, 255}, white);
+        m.tex.kind = SCENE_TEX_SPOTS;
+        m.tex.scale = r * 0.55f;
         m.reflectivity = 0.18f;
         m.unlit = white > 0.6f;
         scene_add_sphere(s, (scene_sphere){.center = e->p, .radius = r,
@@ -292,18 +292,18 @@ static void build_scene(scene *s, const game *g, const scene_camera *cam) {
 
     scene_material floor = scene_material_default();
     floor.albedo = (scene_color){70, 74, 92};
-    floor.albedo2 = (scene_color){48, 51, 66};
-    floor.tex_kind = SCENE_TEX_CHECKER;
-    floor.tex_scale = 2.0f;
+    floor.tex.color2 = (scene_color){48, 51, 66};
+    floor.tex.kind = SCENE_TEX_CHECKER;
+    floor.tex.scale = 2.0f;
     floor.reflectivity = 0.22f;
     scene_add_plane(s, (scene_plane){.normal = {0, 1, 0}, .point = {0, 0, 0},
                                      .material = scene_add_material(s, floor)});
 
     scene_material wall = scene_material_default();
     wall.albedo = (scene_color){96, 100, 124};
-    wall.albedo2 = (scene_color){70, 72, 92};
-    wall.tex_kind = SCENE_TEX_NOISE;
-    wall.tex_scale = 0.7f;
+    wall.tex.color2 = (scene_color){70, 72, 92};
+    wall.tex.kind = SCENE_TEX_NOISE;
+    wall.tex.scale = 0.7f;
     int m_wall = scene_add_material(s, wall);
     int m_trim = unlit_mat(s, (scene_color){70, 200, 255});
     const level *lv = g->lv;
@@ -319,9 +319,9 @@ static void build_scene(scene *s, const game *g, const scene_camera *cam) {
 
     scene_material pil = scene_material_default();
     pil.albedo = (scene_color){200, 196, 186};
-    pil.albedo2 = (scene_color){120, 116, 110};
-    pil.tex_kind = SCENE_TEX_MARBLE;
-    pil.tex_scale = 0.6f;
+    pil.tex.color2 = (scene_color){120, 116, 110};
+    pil.tex.kind = SCENE_TEX_MARBLE;
+    pil.tex.scale = 0.6f;
     pil.reflectivity = 0.30f;
     int m_pil = scene_add_material(s, pil);
     float PH = lv->pillar_height;
@@ -341,9 +341,9 @@ static void build_scene(scene *s, const game *g, const scene_camera *cam) {
     if (lv->n_boxes > 0) {
         scene_material crate = scene_material_default();
         crate.albedo = (scene_color){150, 104, 62};
-        crate.albedo2 = (scene_color){96, 62, 34};
-        crate.tex_kind = SCENE_TEX_WOOD;
-        crate.tex_scale = 0.5f;
+        crate.tex.color2 = (scene_color){96, 62, 34};
+        crate.tex.kind = SCENE_TEX_WOOD;
+        crate.tex.scale = 0.5f;
         int m_crate = scene_add_material(s, crate);
         int m_crate_trim = unlit_mat(s, (scene_color){255, 170, 60});
         for (int i = 0; i < lv->n_boxes; i++) {

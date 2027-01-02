@@ -46,9 +46,9 @@ static scene *build(float strength, float scale, float time) {
     int ms = scene_add_material(s, sea);
     scene_material wall = scene_material_default();
     wall.albedo = (scene_color){240, 240, 240};
-    wall.albedo2 = (scene_color){30, 30, 30};
-    wall.tex_kind = checker ? SCENE_TEX_CHECKER : SCENE_TEX_NONE;
-    wall.tex_scale = 2.0f;
+    wall.tex.color2 = (scene_color){30, 30, 30};
+    wall.tex.kind = checker ? SCENE_TEX_CHECKER : SCENE_TEX_NONE;
+    wall.tex.scale = 2.0f;
     int mw = scene_add_material(s, wall);
     scene_add_plane(s, (scene_plane){.normal = {0, 1, 0}, .point = {0, 0, 0}, .material = ms});
     scene_add_box(s, scene_box_aabb((vector){-60, 0, 40}, (vector){60, 30, 42}, mw));

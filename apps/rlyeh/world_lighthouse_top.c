@@ -37,8 +37,8 @@ static void lighthouse_top_build(scene **out_s, scene_camera **out_cam,
     /* ===== Materials ===== */
     int m_sky = scene_add_material(s, (scene_material){
         .albedo   = { LH_SKY_HORIZON_R, LH_SKY_HORIZON_G, LH_SKY_HORIZON_B },
-        .albedo2  = { LH_SKY_ZENITH_R,  LH_SKY_ZENITH_G,  LH_SKY_ZENITH_B  },
-        .tex_kind = SCENE_TEX_GRADIENT, .tex_scale = 1400.0f, .unlit = 1,
+        .tex.color2  = { LH_SKY_ZENITH_R,  LH_SKY_ZENITH_G,  LH_SKY_ZENITH_B  },
+        .tex.kind = SCENE_TEX_GRADIENT, .tex.scale = 1400.0f, .unlit = 1,
     });
     int m_sea = scene_add_material(s, (scene_material){
         .albedo = { 26, 38, 52 }, .reflectivity = 0.55f,
@@ -56,8 +56,8 @@ static void lighthouse_top_build(scene **out_s, scene_camera **out_cam,
         .albedo = { 120, 30, 34 },
     });
     int m_stalk = scene_add_material(s, (scene_material){
-        .albedo = { 18, 35, 45 }, .albedo2 = { 70, 140, 150 },
-        .tex_kind = SCENE_TEX_MARBLE, .tex_scale = 1.2f,
+        .albedo = { 18, 35, 45 }, .tex.color2 = { 70, 140, 150 },
+        .tex.kind = SCENE_TEX_MARBLE, .tex.scale = 1.2f,
     });
 
     /* ===== Sky + sun + sea ===== */
@@ -153,9 +153,9 @@ static void lighthouse_top_animate(scene *s, int sky_mat, float t_sec, float dt,
         s->materials[sky_mat].albedo.r  = LH_LERP8(LH_SKY_HORIZON_R, SKY_HORIZON_R);
         s->materials[sky_mat].albedo.g  = LH_LERP8(LH_SKY_HORIZON_G, SKY_HORIZON_G);
         s->materials[sky_mat].albedo.b  = LH_LERP8(LH_SKY_HORIZON_B, SKY_HORIZON_B);
-        s->materials[sky_mat].albedo2.r = LH_LERP8(LH_SKY_ZENITH_R,  SKY_ZENITH_R);
-        s->materials[sky_mat].albedo2.g = LH_LERP8(LH_SKY_ZENITH_G,  SKY_ZENITH_G);
-        s->materials[sky_mat].albedo2.b = LH_LERP8(LH_SKY_ZENITH_B,  SKY_ZENITH_B);
+        s->materials[sky_mat].tex.color2.r = LH_LERP8(LH_SKY_ZENITH_R,  SKY_ZENITH_R);
+        s->materials[sky_mat].tex.color2.g = LH_LERP8(LH_SKY_ZENITH_G,  SKY_ZENITH_G);
+        s->materials[sky_mat].tex.color2.b = LH_LERP8(LH_SKY_ZENITH_B,  SKY_ZENITH_B);
         #undef LH_LERP8
     }
 

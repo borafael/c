@@ -33,9 +33,9 @@ static vector rand_pos(float r) { return (vector){frange(-r, r), frange(0.2f, r)
 static int rand_material(scene *s) {
     scene_material m = scene_material_default();
     m.albedo  = (scene_color){(uint8_t)(frand() * 255), (uint8_t)(frand() * 255), (uint8_t)(frand() * 255)};
-    m.albedo2 = (scene_color){(uint8_t)(frand() * 255), (uint8_t)(frand() * 255), (uint8_t)(frand() * 255)};
+    m.tex.color2 = (scene_color){(uint8_t)(frand() * 255), (uint8_t)(frand() * 255), (uint8_t)(frand() * 255)};
     float k = frand();
-    if (k < 0.3f) { m.tex_kind = SCENE_TEX_CHECKER; m.tex_scale = 0.5f; }
+    if (k < 0.3f) { m.tex.kind = SCENE_TEX_CHECKER; m.tex.scale = 0.5f; }
     m.reflectivity = frand() < 0.35f ? frange(0.2f, 0.9f) : 0.0f;
     m.unlit = frand() < 0.1f;
     return scene_add_material(s, m);

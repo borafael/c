@@ -32,9 +32,9 @@ static int add_mat(scene *s, scene_color c, float refl, int unlit) {
 static int add_tex_mat(scene *s, uint32_t *px, int w, int h, float scale, float refl) {
     int t = scene_add_texture(s, (scene_texture){px, w, h});
     scene_material m = scene_material_default();
-    m.tex_kind = SCENE_TEX_IMAGE;
-    m.tex_index = t;
-    m.tex_scale = scale;
+    m.tex.kind = SCENE_TEX_IMAGE;
+    m.tex.index = t;
+    m.tex.scale = scale;
     m.reflectivity = refl;
     return scene_add_material(s, m);
 }
@@ -150,9 +150,9 @@ static void add_stadium(scene *s, const match *m) {
     float ex = p->half_len + p->margin, ez = p->half_wid + p->margin;
     scene_material board = scene_material_default();
     board.albedo = (scene_color){20, 32, 80};
-    board.albedo2 = (scene_color){235, 235, 240};
-    board.tex_kind = SCENE_TEX_STRIPES;
-    board.tex_scale = 3.0f;
+    board.tex.color2 = (scene_color){235, 235, 240};
+    board.tex.kind = SCENE_TEX_STRIPES;
+    board.tex.scale = 3.0f;
     int m_board = scene_add_material(s, board);
     int m_end = add_mat(s, (scene_color){20, 32, 80}, 0.0f, 0);
     const float t = 0.25f, bh = 0.9f;
@@ -163,9 +163,9 @@ static void add_stadium(scene *s, const match *m) {
 
     scene_material crowd = scene_material_default();
     crowd.albedo = rgb(country_get(m->team[0].country)->hud_rgb);
-    crowd.albedo2 = rgb(country_get(m->team[1].country)->hud_rgb);
-    crowd.tex_kind = SCENE_TEX_SPOTS;
-    crowd.tex_scale = 0.35f;
+    crowd.tex.color2 = rgb(country_get(m->team[1].country)->hud_rgb);
+    crowd.tex.kind = SCENE_TEX_SPOTS;
+    crowd.tex.scale = 0.35f;
     int m_crowd = scene_add_material(s, crowd);
     int m_step = add_mat(s, (scene_color){70, 72, 80}, 0.0f, 0);
     for (int tier = 0; tier < 3; tier++) {

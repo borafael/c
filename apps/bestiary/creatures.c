@@ -63,9 +63,9 @@ static void build_ophan(scene *s, const bst_ctx *c) {
     vector ctr = V(0.0f, 2.7f + 0.12f * sinf(t * 0.8f), 0.0f);
 
     scene_material ring = scene_material_default();
-    ring.tex_kind  = SCENE_TEX_IMAGE;
-    ring.tex_index = kit_tapestry_texture(s);
-    ring.tex_scale = 0.5f;
+    ring.tex.kind  = SCENE_TEX_IMAGE;
+    ring.tex.index = kit_tapestry_texture(s);
+    ring.tex.scale = 0.5f;
     ring.unlit     = 1;
     int rm = kit_mat(s, ring);
 
@@ -445,7 +445,7 @@ static void build_yith(scene *s, const bst_ctx *c) {
                                 kit_rotate(look, UP,  0.75f) };
             int tex = kit_eye_texture(s, &KIT_EYE_YITH, looks, 3);
             scene_material hm = scene_material_default();
-            if (tex >= 0) { hm.tex_kind = SCENE_TEX_IMAGE; hm.tex_index = tex; }
+            if (tex >= 0) { hm.tex.kind = SCENE_TEX_IMAGE; hm.tex.index = tex; }
             else hm.albedo = (scene_color){ 216, 192, 96 };
             kit_sphere(s, h, 0.32f, kit_mat(s, hm));
 
